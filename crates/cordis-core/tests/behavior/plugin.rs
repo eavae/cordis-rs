@@ -572,6 +572,37 @@ async fn plugin_sync_inject_deps_gate_activation() {
     .await;
 }
 
+/// `Inject::require_with` per-dependency config lands in the fiber's context
+/// intercept chain, so service resolution inside the plugin sees it.
+#[tokio::test(flavor = "current_thread")]
+async fn plugin_sync_inject_config_reaches_fiber_context() {
+    async {
+        let root = Context::new();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let spec = plugin_sync::<Options, _>(
+            "intercepted",
+            Inject::new(["logger"]).require_with("logger", "custom".to_string()),
+            {
+                let seen = seen.clone();
+                move |ctx: &Context, _config: &Arc<Options>| {
+                    let intercepts = ctx
+                        .intercept_chain("logger")
+                        .into_iter()
+                        .filter_map(|entry| entry.downcast_ref::<String>().cloned())
+                        .collect::<Vec<_>>();
+                    seen.lock().extend(intercepts);
+                    Ok(PluginOutput::none())
+                }
+            },
+        );
+        let fiber = spec.register(&root, Some(Arc::new(Options { foo: "bar" })));
+        fiber.wait().await.unwrap();
+        assert_eq!(fiber.state(), FiberState::Active);
+        assert_eq!(seen.lock().as_slice(), &["custom".to_string()]);
+    }
+    .await;
+}
+
 /// A wrong-typed update on a `plugin_sync` plugin fails validation and leaves
 /// the running instance untouched (the type check is attached to the spec).
 #[tokio::test(flavor = "current_thread")]
