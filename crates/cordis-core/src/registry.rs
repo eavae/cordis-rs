@@ -63,7 +63,11 @@ impl Plugin {
 /// ```rust
 /// use cordis_core::Inject;
 ///
-/// let inject = Inject::new(["database"]).require_with("logger", 3_u32);
+/// let inject = Inject::new(["database"])
+///     .require("cache")
+///     .require_with("logger", 3_u32);
+/// assert!(inject.contains("database"));
+/// assert!(inject.contains("logger"));
 /// ```
 #[derive(Clone, Default)]
 pub struct Inject {
@@ -86,6 +90,17 @@ impl Inject {
     /// No dependencies.
     pub fn none() -> Self {
         Self::default()
+    }
+
+    /// Appends a required dependency without config.
+    pub fn require(mut self, name: impl Into<String>) -> Self {
+        self.entries.push((name.into(), None));
+        self
+    }
+
+    /// Whether this declaration contains `name`.
+    pub fn contains(&self, name: &str) -> bool {
+        self.entries.iter().any(|(entry, _)| entry == name)
     }
 
     /// Appends a dependency with a per-inject config value.
