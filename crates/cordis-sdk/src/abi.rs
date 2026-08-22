@@ -225,7 +225,7 @@ pub struct Spawned<T> {
 /// so plugin authors only write the metadata, a `Deserialize` config type and
 /// an apply function:
 ///
-/// ```rust,ignore
+/// ```rust
 /// use cordis_sdk::{ContextBridge, cordis_plugin};
 /// use serde::Deserialize;
 ///
@@ -243,6 +243,9 @@ pub struct Spawned<T> {
 ///     config: Config,
 ///     apply: apply,
 /// }
+///
+/// // The macro exports the full ABI surface.
+/// assert_eq!(plugin_api_version(), cordis_sdk::PLUGIN_API_VERSION);
 /// ```
 ///
 /// The generated `plugin_apply` parses the JSON config into `$config` and

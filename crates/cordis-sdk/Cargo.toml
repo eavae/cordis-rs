@@ -28,3 +28,5 @@ async-ffi.workspace = true
 libloading.workspace = true
 cordis-fixture-builder = { path = "../../fixtures/builder" }
 parking_lot.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true

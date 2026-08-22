@@ -1,7 +1,62 @@
 //! Cordis plugin SDK.
 //!
-//! The only crate a `.so` plugin needs to depend on. Re-exports the plugin
-//! contract from `cordis-core` and declares the ABI entry points.
+//! The only crate a plugin needs to depend on. Re-exports the plugin
+//! contract from `cordis-core` (for in-process plugins) and provides the
+//! plugin ABI surface for `.so` plugins ([`cordis_plugin!`], the
+//! [`ContextBridge`], and the host async services).
+//!
+//! # Writing a plugin
+//!
+//! ## In-process (linked as a library, no ABI)
+//!
+//! Use the typed closure adapters and register through
+//! [`PluginSpec::register`]:
+//!
+//! ```rust
+//! use cordis_sdk::{Context, Inject, PluginOutput, plugin_sync};
+//! use std::sync::Arc;
+//!
+//! struct GreetConfig {
+//!     greeting: String,
+//! }
+//!
+//! let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+//! runtime.block_on(async {
+//!     let root = Context::new();
+//!     let spec = plugin_sync::<GreetConfig, _>("greeter", Inject::none(), |_ctx, config| {
+//!         println!("hello {}", config.greeting);
+//!         Ok(PluginOutput::infallible(|| println!("goodbye")))
+//!     });
+//!     let fiber = spec.register(&root, Some(Arc::new(GreetConfig {
+//!         greeting: "world".to_string(),
+//!     })));
+//!     fiber.wait().await.unwrap();
+//! });
+//! ```
+//!
+//! The config is type-checked up front: a wrong-typed update fails
+//! validation without tearing down the running instance. Async apply and
+//! service-providing plugins are built with [`plugin_async`],
+//! [`service_sync`] and [`service_async`]; dependencies are declared with
+//! [`Inject`].
+//!
+//! ## `.so` plugin (cdylib, C ABI)
+//!
+//! Write the metadata, a `Deserialize` config and an apply function, and let
+//! [`cordis_plugin!`] generate the ABI entry points (`plugin_api_version`,
+//! `plugin_create`, `plugin_dispose`, `plugin_meta`,
+//! `plugin_validate_config`, `plugin_apply`). Inside apply, reach the host
+//! through the [`ContextBridge`]: services ([`provide`](ContextBridge::provide) /
+//! [`get`](ContextBridge::get)), events ([`on`](ContextBridge::on) /
+//! [`emit`](ContextBridge::emit)), fiber-bound disposers
+//! ([`effect_disposer`](ContextBridge::effect_disposer)), logging
+//! ([`log`](ContextBridge::log)) and async work
+//! ([`spawn`](ContextBridge::spawn), [`sleep`](ContextBridge::sleep),
+//! [`spawn_blocking`](ContextBridge::spawn_blocking),
+//! [`timeout`](ContextBridge::timeout)). All values cross the boundary as
+//! JSON strings; allocations never cross.
+//!
+//! The protocol itself is documented in `docs/abi.md` in the repository.
 
 pub use cordis_core::{
     ApplyFn, Context, CordisError, Effect, EffectHandle, Fiber, FiberError, FiberState, Inject,
