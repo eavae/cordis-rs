@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use cordis_core::{
-    Context, Effect, EventOptions, FiberState, Plugin, PluginOutput, RegistryService,
+    Context, Effect, EventOptions, FiberState, Inject, Plugin, PluginOutput, RegistryService,
     event_listener, plugin_async, plugin_sync, sync_disposer,
 };
 
@@ -522,7 +522,7 @@ async fn plugin_sync_typed_config_and_cleanup() {
         let root = Context::new();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let cleaned = Arc::new(AtomicU32::new(0));
-        let spec = plugin_sync::<Options, _, _, _>("typed", Vec::<&str>::new(), {
+        let spec = plugin_sync::<Options, _>("typed", Inject::none(), {
             let seen = seen.clone();
             let cleaned = cleaned.clone();
             move |_ctx: &Context, config: &Arc<Options>| {
@@ -546,6 +546,32 @@ async fn plugin_sync_typed_config_and_cleanup() {
     .await;
 }
 
+/// A `plugin_sync` plugin with declared inject dependencies stays `Pending`
+/// until they arrive, then activates.
+#[tokio::test(flavor = "current_thread")]
+async fn plugin_sync_inject_deps_gate_activation() {
+    async {
+        let root = Context::new();
+        let started = Arc::new(AtomicU32::new(0));
+        let spec = plugin_sync::<Options, _>("needy", Inject::new(["database"]), {
+            let started = started.clone();
+            move |_ctx: &Context, _config: &Arc<Options>| {
+                started.store(1, Ordering::SeqCst);
+                Ok(PluginOutput::none())
+            }
+        });
+        let fiber = spec.register(&root, Some(Arc::new(Options { foo: "bar" })));
+        assert_eq!(fiber.state(), FiberState::Pending);
+        assert_eq!(started.load(Ordering::SeqCst), 0);
+
+        drop(root.provide_str("database", Arc::new(7_u32)).unwrap());
+        fiber.wait().await.unwrap();
+        assert_eq!(fiber.state(), FiberState::Active);
+        assert_eq!(started.load(Ordering::SeqCst), 1);
+    }
+    .await;
+}
+
 /// A wrong-typed update on a `plugin_sync` plugin fails validation and leaves
 /// the running instance untouched (the type check is attached to the spec).
 #[tokio::test(flavor = "current_thread")]
@@ -553,7 +579,7 @@ async fn plugin_sync_wrong_config_type_keeps_running_instance() {
     async {
         let root = Context::new();
         let applies = Arc::new(AtomicU32::new(0));
-        let spec = plugin_sync::<Options, _, _, _>("typed", Vec::<&str>::new(), {
+        let spec = plugin_sync::<Options, _>("typed", Inject::none(), {
             let applies = applies.clone();
             move |_ctx: &Context, _config: &Arc<Options>| {
                 applies.store(applies.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
@@ -585,7 +611,7 @@ async fn plugin_async_waits_for_apply_and_cleans_up() {
         let root = Context::new();
         let ready = Arc::new(tokio::sync::Notify::new());
         let cleaned = Arc::new(AtomicU32::new(0));
-        let spec = plugin_async::<Options, _, _, _, _>("async", Vec::<&str>::new(), {
+        let spec = plugin_async::<Options, _, _>("async", Inject::none(), {
             let ready = ready.clone();
             let cleaned = cleaned.clone();
             move |_ctx: &Context, config: &Arc<Options>| {

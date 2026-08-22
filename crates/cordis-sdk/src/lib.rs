@@ -4,9 +4,9 @@
 //! contract from `cordis-core` and declares the ABI entry points.
 
 pub use cordis_core::{
-    ApplyFn, Context, CordisError, Effect, EffectHandle, Fiber, FiberError, FiberState, Plugin,
-    PluginOutput, PluginSpec, Service, async_disposer, disposer, plugin_async, plugin_sync,
-    sync_disposer, typed_validator,
+    ApplyFn, Context, CordisError, Effect, EffectHandle, Fiber, FiberError, FiberState, Inject,
+    Plugin, PluginOutput, PluginSpec, Service, async_disposer, disposer, plugin_async, plugin_sync,
+    service_async, service_sync, sync_disposer, typed_validator,
 };
 pub use cordis_macros::{inject, service};
 

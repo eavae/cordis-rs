@@ -57,6 +57,74 @@ impl Plugin {
     }
 }
 
+/// Declared inject dependencies, built by name or with per-dependency config
+/// (mirrors the JS `Inject` helper).
+///
+/// ```rust
+/// use cordis_core::Inject;
+///
+/// let inject = Inject::new(["database"]).require_with("logger", 3_u32);
+/// ```
+#[derive(Clone, Default)]
+pub struct Inject {
+    entries: Vec<(String, Option<Arc<dyn Any + Send + Sync>>)>,
+}
+
+impl Inject {
+    /// Declares dependencies by name (use [`Inject::none`] for an empty
+    /// declaration, since an empty array literal cannot infer the item type).
+    pub fn new<I, N>(names: I) -> Self
+    where
+        I: IntoIterator<Item = N>,
+        N: Into<String>,
+    {
+        Self {
+            entries: names.into_iter().map(|name| (name.into(), None)).collect(),
+        }
+    }
+
+    /// No dependencies.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Appends a dependency with a per-inject config value.
+    pub fn require_with<T>(mut self, name: impl Into<String>, config: T) -> Self
+    where
+        T: Any + Send + Sync,
+    {
+        self.entries.push((
+            name.into(),
+            Some(Arc::new(config) as Arc<dyn Any + Send + Sync>),
+        ));
+        self
+    }
+
+    /// Appends a dependency with a pre-boxed per-inject config value.
+    pub fn require_with_value(
+        mut self,
+        name: impl Into<String>,
+        config: Arc<dyn Any + Send + Sync>,
+    ) -> Self {
+        self.entries.push((name.into(), Some(config)));
+        self
+    }
+
+    /// The number of declared dependencies.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether any dependency is declared.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<(String, Option<Arc<dyn Any + Send + Sync>>)> {
+        self.entries
+    }
+}
+
 /// A [`Plugin`] bundled with its config validator, produced by the
 /// [`plugin_sync`] and [`plugin_async`] adapters.
 ///
@@ -117,17 +185,12 @@ pub fn typed_validator<C: Any + Send + Sync + 'static>() -> ConfigValidator {
 /// The closure receives the strongly typed config and returns cleanup as a
 /// [`PluginOutput`]; effects registered through `ctx` inside the closure stay
 /// owned by the plugin's fiber.
-pub fn plugin_sync<C, I, N, F>(name: impl Into<String>, inject: I, callback: F) -> PluginSpec
+pub fn plugin_sync<C, F>(name: impl Into<String>, inject: Inject, callback: F) -> PluginSpec
 where
     C: Any + Send + Sync + 'static,
-    I: IntoIterator<Item = N>,
-    N: Into<String>,
     F: Fn(&Context, &Arc<C>) -> Result<PluginOutput, BoxError> + Send + Sync + 'static,
 {
-    let inject = inject
-        .into_iter()
-        .map(|name| (name.into(), None))
-        .collect::<Vec<_>>();
+    let inject = inject.into_vec();
     let apply: ApplyFn = Arc::new(move |ctx, config| {
         let typed = match config.clone().downcast::<C>() {
             Ok(typed) => typed,
@@ -158,18 +221,13 @@ where
 ///
 /// The fiber stays `Loading` until the returned future resolves; its
 /// [`PluginOutput`] disposers run when the fiber unloads.
-pub fn plugin_async<C, I, N, F, Fut>(name: impl Into<String>, inject: I, callback: F) -> PluginSpec
+pub fn plugin_async<C, F, Fut>(name: impl Into<String>, inject: Inject, callback: F) -> PluginSpec
 where
     C: Any + Send + Sync + 'static,
-    I: IntoIterator<Item = N>,
-    N: Into<String>,
     F: Fn(&Context, &Arc<C>) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<PluginOutput, BoxError>> + Send + 'static,
 {
-    let inject = inject
-        .into_iter()
-        .map(|name| (name.into(), None))
-        .collect::<Vec<_>>();
+    let inject = inject.into_vec();
     let apply: ApplyFn = Arc::new(move |ctx, config| {
         let typed = match config.clone().downcast::<C>() {
             Ok(typed) => typed,
@@ -196,6 +254,52 @@ where
         },
         Some(typed_validator::<C>()),
     )
+}
+
+/// Adapts a typed synchronous service constructor to a [`PluginSpec`].
+///
+/// The constructed service is provided under [`Service::NAME`] and removed
+/// with the plugin's fiber. Declared inject dependencies gate activation.
+pub fn service_sync<S, C, F>(name: impl Into<String>, inject: Inject, constructor: F) -> PluginSpec
+where
+    S: Service,
+    C: Any + Send + Sync + 'static,
+    F: Fn(&Context, &Arc<C>) -> Result<S, BoxError> + Send + Sync + 'static,
+{
+    plugin_sync::<C, _>(name, inject, move |ctx, config| {
+        let service = constructor(ctx, config)?;
+        ctx.provide(Arc::new(service))
+            .map_err(|error| Box::new(std::io::Error::other(error)) as BoxError)?;
+        Ok(PluginOutput::none())
+    })
+}
+
+/// Adapts a typed asynchronous service constructor to a [`PluginSpec`].
+///
+/// The fiber stays `Pending` until the declared dependencies arrive and
+/// `Loading` while the constructor future runs; the constructed service is
+/// provided under [`Service::NAME`] and removed with the fiber.
+pub fn service_async<S, C, F, Fut>(
+    name: impl Into<String>,
+    inject: Inject,
+    constructor: F,
+) -> PluginSpec
+where
+    S: Service,
+    C: Any + Send + Sync + 'static,
+    F: Fn(&Context, &Arc<C>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<S, BoxError>> + Send + 'static,
+{
+    plugin_async::<C, _, _>(name, inject, move |ctx, config| {
+        let ctx = ctx.clone();
+        let future = constructor(&ctx, config);
+        async move {
+            let service = future.await?;
+            ctx.provide(Arc::new(service))
+                .map_err(|error| Box::new(std::io::Error::other(error)) as BoxError)?;
+            Ok(PluginOutput::none())
+        }
+    })
 }
 
 /// A plugin runtime shared by all fibers of the same plugin.

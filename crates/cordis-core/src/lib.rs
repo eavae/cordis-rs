@@ -31,7 +31,8 @@ pub use logger::{
 };
 pub use reflect::ReflectService;
 pub use registry::{
-    Plugin, PluginSpec, RegistryService, plugin_async, plugin_sync, typed_validator,
+    Inject, Plugin, PluginSpec, RegistryService, plugin_async, plugin_sync, service_async,
+    service_sync, typed_validator,
 };
 pub use service::{
     ApplyFn, AsyncDisposerStream, BoxError, BoxFuture, Config, Disposer, Effect, EffectItem,

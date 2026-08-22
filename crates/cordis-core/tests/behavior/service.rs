@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::task::{Poll, Waker};
 
 use cordis_core::{
-    Context, Effect, EventOptions, FiberState, Plugin, Service, ShadowContext, event_listener,
-    service, sync_disposer,
+    Context, Effect, EventOptions, FiberState, Inject, Plugin, Service, ShadowContext,
+    event_listener, service, service_async, service_sync, sync_disposer,
 };
 
 /// A manually completed future used to block a service `init`.
@@ -543,6 +543,54 @@ async fn service_events_during_init() {
         provider.wait().await.unwrap();
         consumer.wait().await.unwrap();
         assert_eq!(callback.load(Ordering::SeqCst), 1);
+    }
+    .await;
+}
+
+/// `service_sync` registers the constructed service under its `Service::NAME`
+/// and removes it with the plugin's fiber.
+#[tokio::test(flavor = "current_thread")]
+async fn service_sync_registers_and_removes_typed_service() {
+    async {
+        let root = Context::new();
+        let spec =
+            service_sync::<Foo, (), _>("foo-provider", Inject::none(), |_ctx, _config| Ok(Foo));
+        let fiber = spec.register(&root, Some(Arc::new(())));
+        fiber.wait().await.unwrap();
+        assert!(root.get::<Foo>().is_some());
+
+        fiber.dispose().await;
+        tokio::task::yield_now().await;
+        assert!(root.get::<Foo>().is_none());
+    }
+    .await;
+}
+
+/// `service_async` stays `Pending` until its inject dependencies arrive,
+/// then constructs and provides the service exactly once.
+#[tokio::test(flavor = "current_thread")]
+async fn service_async_defers_until_dependencies_arrive() {
+    async {
+        let root = Context::new();
+        let built = Arc::new(AtomicU32::new(0));
+        let spec = service_async::<Foo, (), _, _>("foo-async", Inject::new(["database"]), {
+            let built = built.clone();
+            move |_ctx: &Context, _config: &Arc<()>| {
+                let built = built.clone();
+                async move {
+                    built.store(1, Ordering::SeqCst);
+                    Ok(Foo)
+                }
+            }
+        });
+        let fiber = spec.register(&root, Some(Arc::new(())));
+        assert_eq!(fiber.state(), FiberState::Pending);
+        assert_eq!(built.load(Ordering::SeqCst), 0);
+
+        drop(root.provide_str("database", Arc::new(7_u32)).unwrap());
+        fiber.wait().await.unwrap();
+        assert_eq!(built.load(Ordering::SeqCst), 1);
+        assert!(root.get::<Foo>().is_some());
     }
     .await;
 }
