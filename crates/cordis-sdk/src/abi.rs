@@ -249,7 +249,9 @@ pub struct Spawned<T> {
 /// calls `$apply` with a [`ContextBridge`]; a non-zero return means failure.
 /// With the optional `validate:` arm, `plugin_validate_config` parses the
 /// config and delegates to the given function (signature
-/// `fn(&$config) -> Result<(), E>`).
+/// `fn(&$config) -> Result<(), E>`). With the optional `dispose:` arm, the
+/// given function (signature `fn()`) runs when `plugin_dispose` tears the
+/// instance down.
 ///
 /// The plugin crate must depend on `serde_json` (it already needs it for the
 /// `Deserialize` derive) and re-allow `unsafe_code`, because the generated
@@ -261,6 +263,7 @@ macro_rules! cordis_plugin {
         config: $config:ty,
         apply: $apply:path
         $(, validate: $validate:path)?
+        $(, dispose: $dispose:path)?
         $(,)?
     ) => {
         /// Returns the plugin ABI version the host must match.
@@ -310,9 +313,27 @@ macro_rules! cordis_plugin {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn plugin_dispose(handle: *mut $crate::PluginHandle) {
             if !handle.is_null() {
+                $( $dispose(); )?
                 // SAFETY: the handle came from `plugin_create`.
                 drop(unsafe { Box::from_raw(handle as *mut CordisMacroPluginInstance) });
             }
+        }
+
+        /// Returns the host vtable bound to a live plugin handle (helper for
+        /// event listeners and disposers).
+        ///
+        /// # Safety
+        ///
+        /// `handle` must come from `plugin_create` and be alive.
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn cordis_plugin_vtable(
+            handle: *mut $crate::PluginHandle,
+        ) -> *const $crate::HostVtable {
+            if handle.is_null() {
+                return std::ptr::null();
+            }
+            // SAFETY: the caller promises a live handle.
+            unsafe { (*(handle as *mut CordisMacroPluginInstance)).vtable }
         }
 
         /// Validates a config payload (JSON string); 0 = valid.
@@ -565,6 +586,66 @@ impl<'a> ContextBridge<'a> {
     /// `handle` the handle the host passed into the current call.
     pub unsafe fn new(vtable: &'a HostVtable, handle: *mut PluginHandle) -> Self {
         ContextBridge { vtable, handle }
+    }
+
+    /// The host vtable this bridge is bound to.
+    pub fn vtable(&self) -> &'a HostVtable {
+        self.vtable
+    }
+
+    /// Logs a message through the host logger.
+    pub fn log(&self, message: &str) {
+        let message = CString::new(message).expect("log text has no NUL");
+        (self.vtable.log)(message.as_ptr());
+    }
+
+    /// Spawns a plugin future on the host runtime.
+    ///
+    /// Convenience wrapper over [`spawn`]; the bridge vtable is the one the
+    /// host provided for this handle.
+    pub fn spawn<F>(&self, future: F) -> Spawned<F::Output>
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send,
+    {
+        // SAFETY: the bridge vtable is the one the host provided for this
+        // handle.
+        unsafe { spawn(self.vtable, future) }
+    }
+
+    /// Sleeps on the host runtime.
+    ///
+    /// Convenience wrapper over [`sleep`]; the returned future is host-built
+    /// and dropping it cancels the timer.
+    pub fn sleep(&self, duration: std::time::Duration) -> FfiFuture<()> {
+        sleep(self.vtable, duration)
+    }
+
+    /// Runs a blocking closure on the host's blocking pool.
+    ///
+    /// Convenience wrapper over [`spawn_blocking`]; the closure runs on a
+    /// host blocking-pool thread and its result is delivered back through a
+    /// oneshot channel.
+    pub fn spawn_blocking<F, T>(&self, f: F) -> Spawned<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        spawn_blocking(self.vtable, f)
+    }
+
+    /// Awaits `future`, timing out after `duration` on the host runtime.
+    ///
+    /// Convenience wrapper over [`timeout`].
+    pub async fn timeout<F>(
+        &self,
+        duration: std::time::Duration,
+        future: F,
+    ) -> Result<F::Output, ()>
+    where
+        F: std::future::Future,
+    {
+        timeout(self.vtable, duration, future).await
     }
 
     /// Provides a service (`ctx.provide(name, value)` in the core).
