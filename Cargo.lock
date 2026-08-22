@@ -252,6 +252,8 @@ name = "cordis-fixture-hello"
 version = "0.1.0"
 dependencies = [
  "cordis-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -10,6 +10,8 @@ test = false
 
 [dependencies]
 cordis-sdk = { path = "../../crates/cordis-sdk", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [lints.rust]
 unsafe_code = "allow"

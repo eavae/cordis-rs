@@ -1,39 +1,37 @@
-//! A minimal `.so` fixture plugin for the ABI smoke test.
+//! A minimal `.so` fixture plugin written with the `cordis_plugin!` macro.
+//!
+//! The apply path logs through the host vtable; the dispose hook records the
+//! teardown for the loader tests.
 
-use cordis_sdk::{HostVtable, PLUGIN_API_VERSION, PluginHandle};
+#![allow(missing_docs)]
+
+use cordis_sdk::{ContextBridge, cordis_plugin};
+use serde::Deserialize;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Number of times `plugin_dispose` has been called in this process.
 static DISPOSE_COUNT: AtomicU32 = AtomicU32::new(0);
 
-/// The entry points are exported by the host loader.
-#[unsafe(no_mangle)]
-pub extern "C" fn plugin_api_version() -> u32 {
-    PLUGIN_API_VERSION
+/// The plugin's config: no fields.
+#[derive(Deserialize)]
+struct Config {}
+
+/// Logs through the host vtable so tests can observe the apply path.
+fn apply(bridge: &ContextBridge, _config: &Config) -> Result<(), String> {
+    bridge.log("hello from fixture plugin");
+    Ok(())
 }
 
-/// # Safety
-///
-/// `host` must point to a valid vtable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn plugin_create(host: *const HostVtable) -> *mut PluginHandle {
-    if host.is_null() {
-        return std::ptr::null_mut();
-    }
-    // Log through the host vtable.
-    let message = c"hello from fixture plugin";
-    let log = unsafe { (*host).log };
-    // SAFETY: the vtable contract guarantees a valid log function pointer.
-    log(message.as_ptr());
-    std::ptr::NonNull::<PluginHandle>::dangling().as_ptr()
-}
-
-/// # Safety
-///
-/// `handle` must come from a matching create call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn plugin_dispose(_handle: *mut PluginHandle) {
+/// Records plugin teardown (runs inside the macro-generated `plugin_dispose`).
+fn dispose() {
     DISPOSE_COUNT.fetch_add(1, Ordering::SeqCst);
+}
+
+cordis_plugin! {
+    meta: c"{\"name\":\"cordis-hello\",\"version\":\"0.1.0\",\"inject\":[],\"provide\":[]}",
+    config: Config,
+    apply: apply,
+    dispose: dispose,
 }
 
 /// Host-side test helper: how many times `plugin_dispose` was called.

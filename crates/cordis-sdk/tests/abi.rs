@@ -57,6 +57,7 @@ fn host_loads_fixture_and_round_trips() {
 
     let create: libloading::Symbol<Create> = unsafe { library.get(b"plugin_create") }.unwrap();
     let dispose: libloading::Symbol<Dispose> = unsafe { library.get(b"plugin_dispose") }.unwrap();
+    let apply: libloading::Symbol<ApplyConfig> = unsafe { library.get(b"plugin_apply") }.unwrap();
 
     extern "C" fn log_message(message: *const c_char) {
         // SAFETY: the plugin passes a NUL-terminated string.
@@ -81,6 +82,9 @@ fn host_loads_fixture_and_round_trips() {
     LOGGED.lock().clear();
     let handle = unsafe { create(&vtable) };
     assert!(!handle.is_null(), "plugin_create must succeed");
+    // The fixture logs through the vtable in apply (the macro-generated
+    // `plugin_create` only stores the host vtable).
+    assert_eq!(unsafe { apply(handle, c"{}".as_ptr()) }, 0);
     assert_eq!(
         LOGGED.lock().as_slice(),
         &["hello from fixture plugin".to_string()]

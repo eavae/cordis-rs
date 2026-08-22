@@ -60,6 +60,10 @@ fn load_create_and_drop_disposes() {
     // SAFETY: `vtable` outlives the call and the fixture expects it.
     let handle = unsafe { plugin.create(log_message) };
     assert!(!handle.is_null(), "plugin_create must return a handle");
+    // The fixture logs through the vtable in apply (the macro-generated
+    // `plugin_create` only stores the host vtable).
+    let apply_fn = plugin.apply_fn().expect("apply symbol");
+    assert_eq!(unsafe { apply_fn(handle, c"{}".as_ptr()) }, 0);
     assert_eq!(
         LOGGED.lock().as_slice(),
         &["hello from fixture plugin".to_string()]
