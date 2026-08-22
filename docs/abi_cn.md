@@ -28,6 +28,10 @@
 - v5:vtable 新增两个 host 异步服务:`sleep`(host 定时器)与
   `spawn_blocking`(host 阻塞线程池),均为 `FfiFuture` 形态。
 
+插件通常用 `cordis-sdk` 的声明式 `cordis_plugin!` 宏编写(见 §9),由宏根据
+元数据、配置类型与 apply 函数生成全部六个入口符号;上表是这些入口所实现的
+协议,手写插件必须逐一匹配。
+
 `deps` 声明插件链接的 host crate/服务,HMR 插件用它做依赖分类。
 
 ## 2. Host vtable 布局
@@ -181,7 +185,10 @@ host 任务为 `Send`,运行在 tokio worker 池上(多线程化计划阶段 2):
 
 ## 8. SDK 公开面清单(`cordis::Context` 在 `.so` 内的形态)
 
-`.so` 插件无法直接持有 core 的 `Context`,等价物是 vtable + `ContextBridge`:
+`.so` 插件无法直接持有 core 的 `Context`,等价物是 vtable + `ContextBridge`。
+自 ABI v5 起,`ContextBridge` 对全部 host 服务提供便捷方法 —— `log` /
+`vtable` / `spawn` / `sleep` / `spawn_blocking` / `timeout` —— apply 代码
+基本不需要碰裸 vtable;只持有 vtable 的代码仍可用对应的自由函数。
 
 | core API | `.so` 内形态 | 说明 |
 | --- | --- | --- |
@@ -190,12 +197,12 @@ host 任务为 `Send`,运行在 tokio worker 池上(多线程化计划阶段 2):
 | `ctx.on(event, cb)` | `bridge.on(event, callback)` | 回调签名 `fn(handle, args_json)` |
 | `ctx.emit(event, ...args)` | `bridge.emit(event, args_json)` | 参数为 JSON 数组 |
 | `Effect::Disposer(d)` | `bridge.effect_disposer(fn)` | 随 fiber 卸载按逆序执行 |
-| `ctx.logger()` | vtable `log` | 仅字符串日志,无结构化 logger |
-| `tokio::task::spawn_local` | SDK `spawn(vtable, future)` | 异步任务交给 host runtime |
-| `tokio::time::sleep` | SDK `sleep(vtable, duration)` | host 定时器;drop 即取消 |
-| `tokio::time::timeout` | SDK `timeout(vtable, duration, future)` | 由 `sleep` 组合而成 |
+| `ctx.logger()` | `bridge.log(message)` | 仅字符串日志,无结构化 logger(低层:vtable `log`) |
+| `tokio::task::spawn_local` | `bridge.spawn(future)` | 异步任务交给 host runtime(低层:`spawn(vtable, future)`) |
+| `tokio::time::sleep` | `bridge.sleep(duration)` | host 定时器;drop 即取消(低层:`sleep(vtable, duration)`) |
+| `tokio::time::timeout` | `bridge.timeout(duration, future)` | 由 `sleep` 组合而成(低层:`timeout(vtable, duration, future)`) |
 | `tokio::time::interval` | SDK `Interval::new(vtable, period)` | 不漂移的周期 tick |
-| `tokio::task::spawn_blocking` | SDK `spawn_blocking(vtable, closure)` | host 阻塞线程池 |
+| `tokio::task::spawn_blocking` | `bridge.spawn_blocking(closure)` | host 阻塞线程池(低层:`spawn_blocking(vtable, closure)`) |
 
 限制:
 
@@ -204,3 +211,61 @@ host 任务为 `Send`,运行在 tokio worker 池上(多线程化计划阶段 2):
   `ACTIVE`,因此 apply 内读自己刚 provide 的值会失败;应在事件回调等 fiber
   `ACTIVE` 的时刻读取(见 Context 桥 fixture)。
 - 监听/disposer 的生命周期绑定 fiber,不能手动解除(`off` 后续版本提供)。
+
+## 9. 用 `cordis_plugin!` 编写插件
+
+推荐用 `cordis-sdk` 的声明式 `cordis_plugin!` 宏编写插件。给定元数据、
+`Deserialize` 配置类型与 apply 函数,宏会生成 §1 的全部入口符号 ——
+`plugin_api_version` / `plugin_create` / `plugin_dispose` / `plugin_meta` /
+`plugin_validate_config` / `plugin_apply` —— 无需手写 `extern "C"` 样板:
+
+```rust
+use cordis_sdk::{ContextBridge, cordis_plugin};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Config {
+    greeting: String,
+}
+
+fn validate(config: &Config) -> Result<(), String> {
+    if config.greeting.is_empty() {
+        Err("greeting must not be empty".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn apply(bridge: &ContextBridge, config: &Config) -> Result<(), String> {
+    bridge.log(&format!("greeting: {}", config.greeting));
+    let payload = serde_json::to_string(&config.greeting)?;
+    bridge.provide("greeting", &payload)?;
+    Ok(())
+}
+
+cordis_plugin! {
+    meta: c"{\"name\":\"cordis-hello\",\"version\":\"0.1.0\",\"inject\":[],\"provide\":[\"greeting\"]}",
+    config: Config,
+    apply: apply,
+    validate: validate,
+}
+```
+
+- `plugin_create` 与手写协议一致:校验 host 版本,不匹配返回 null;生成的实例
+  在其生命周期内持有 host vtable。
+- 可选 `validate:` 分支(签名 `fn(&Config) -> Result<(), E>`)驱动
+  `plugin_validate_config`;不提供时该符号只做 JSON 解析。
+- 可选 `dispose:` 分支(签名 `fn()`)在 `plugin_dispose` 内、实例被释放前执行,
+  适合进程级计数器或不需要会话的清理。
+- 事件监听与 disposer 回调拿到的是裸 `handle`;用宏生成的
+  `cordis_plugin_vtable(handle)` 取回 host vtable,不要依赖宏内部的实例结构:
+
+  ```rust
+  // SAFETY: host 在当前回调传入存活 handle。
+  let vtable = unsafe { &*cordis_plugin_vtable(handle) };
+  let bridge = unsafe { ContextBridge::new(vtable, handle) };
+  ```
+
+插件 crate 需要依赖 `serde_json`(配置解析)并放开 `unsafe_code`(生成的入口
+本质是 unsafe FFI)。host 与 loader 无需任何改动:它们看到的仍是与手写插件
+相同的六个符号。

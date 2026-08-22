@@ -32,6 +32,11 @@ Current version: `PLUGIN_API_VERSION = 5`.
 - v5: the vtable gains two host async services, `sleep` (host timer) and
   `spawn_blocking` (host blocking pool), both `FfiFuture`-based.
 
+Plugins are normally written with the declarative `cordis_plugin!` macro from
+`cordis-sdk`, which generates all six entry symbols from metadata, a config
+type and an apply function (see §9). The table above is the protocol those
+entry points implement; hand-written plugins must match it exactly.
+
 `deps` declares the host crates/services the plugin links against; the HMR
 plugin uses it for dependency classification.
 
@@ -218,7 +223,10 @@ multithreading plan):
 ## 8. SDK public surface (`cordis::Context` shape inside `.so`)
 
 `.so` plugins cannot hold the core `Context` directly; the equivalent is the
-vtable plus `ContextBridge`:
+vtable plus `ContextBridge`. Since ABI v5 the bridge exposes a convenience
+method for every host service — `log`, `vtable`, `spawn`, `sleep`,
+`spawn_blocking` and `timeout` — so apply code rarely touches the raw vtable;
+the free SDK functions remain available for code that only holds a vtable.
 
 | core API | `.so` equivalent | Notes |
 | --- | --- | --- |
@@ -227,12 +235,12 @@ vtable plus `ContextBridge`:
 | `ctx.on(event, cb)` | `bridge.on(event, callback)` | Callback signature `fn(handle, args_json)` |
 | `ctx.emit(event, ...args)` | `bridge.emit(event, args_json)` | Arguments are a JSON array |
 | `Effect::Disposer(d)` | `bridge.effect_disposer(fn)` | Runs in reverse registration order on unload |
-| `ctx.logger()` | vtable `log` | String-only logging, no structured logger |
-| `tokio::task::spawn_local` | SDK `spawn(vtable, future)` | The host runtime drives the task |
-| `tokio::time::sleep` | SDK `sleep(vtable, duration)` | Host timer; dropping cancels |
-| `tokio::time::timeout` | SDK `timeout(vtable, duration, future)` | Composed from `sleep` |
+| `ctx.logger()` | `bridge.log(message)` | String-only logging, no structured logger (low-level: vtable `log`) |
+| `tokio::task::spawn_local` | `bridge.spawn(future)` | The host runtime drives the task (low-level: `spawn(vtable, future)`) |
+| `tokio::time::sleep` | `bridge.sleep(duration)` | Host timer; dropping cancels (low-level: `sleep(vtable, duration)`) |
+| `tokio::time::timeout` | `bridge.timeout(duration, future)` | Composed from `sleep` (low-level: `timeout(vtable, duration, future)`) |
 | `tokio::time::interval` | SDK `Interval::new(vtable, period)` | Drift-free periodic ticks |
-| `tokio::task::spawn_blocking` | SDK `spawn_blocking(vtable, closure)` | Host blocking pool |
+| `tokio::task::spawn_blocking` | `bridge.spawn_blocking(closure)` | Host blocking pool (low-level: `spawn_blocking(vtable, closure)`) |
 
 Limitations:
 
@@ -244,3 +252,67 @@ Limitations:
   callback; see the Context bridge fixture).
 - Listeners/disposers are bound to the fiber lifecycle and cannot be removed
   manually (`off` is planned for a later version).
+
+## 9. Writing a plugin with `cordis_plugin!`
+
+The recommended way to author a plugin is the declarative `cordis_plugin!`
+macro from `cordis-sdk`. Given the metadata, a `Deserialize` config type and
+an apply function, it generates the entire ABI surface from §1 —
+`plugin_api_version`, `plugin_create`, `plugin_dispose`, `plugin_meta`,
+`plugin_validate_config` and `plugin_apply` — so no hand-written
+`extern "C"` boilerplate is needed:
+
+```rust
+use cordis_sdk::{ContextBridge, cordis_plugin};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Config {
+    greeting: String,
+}
+
+fn validate(config: &Config) -> Result<(), String> {
+    if config.greeting.is_empty() {
+        Err("greeting must not be empty".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn apply(bridge: &ContextBridge, config: &Config) -> Result<(), String> {
+    bridge.log(&format!("greeting: {}", config.greeting));
+    let payload = serde_json::to_string(&config.greeting)?;
+    bridge.provide("greeting", &payload)?;
+    Ok(())
+}
+
+cordis_plugin! {
+    meta: c"{\"name\":\"cordis-hello\",\"version\":\"0.1.0\",\"inject\":[],\"provide\":[\"greeting\"]}",
+    config: Config,
+    apply: apply,
+    validate: validate,
+}
+```
+
+- `plugin_create` checks the host version and returns null on mismatch,
+  exactly like the hand-written protocol; the generated instance keeps the
+  host vtable for its lifetime.
+- The optional `validate:` arm (signature `fn(&Config) -> Result<(), E>`)
+  backs `plugin_validate_config`; without it the symbol only parses the JSON.
+- The optional `dispose:` arm (signature `fn()`) runs inside
+  `plugin_dispose` before the instance is dropped — a natural place for
+  process-level counters or teardown that does not need a session.
+- Event listeners and disposers receive the raw `handle`; recover the host
+  vtable with the generated `cordis_plugin_vtable(handle)` helper instead of
+  reaching into the generated instance struct:
+
+  ```rust
+  // SAFETY: the host passes a live handle for the current callback.
+  let vtable = unsafe { &*cordis_plugin_vtable(handle) };
+  let bridge = unsafe { ContextBridge::new(vtable, handle) };
+  ```
+
+The plugin crate must depend on `serde_json` (needed for config parsing) and
+re-allow `unsafe_code`, because the generated entry points are inherently
+unsafe FFI. The host and loader are unchanged: they only see the same six
+symbols as any hand-written plugin.
