@@ -1,0 +1,53 @@
+# Entry-tree 基准测试
+
+loader entry-tree 的端到端基准（create / move / remove + settle），对比 Rust
+移植版与 JS 原版（`@cordisjs/plugin-loader`）。
+
+## 负载
+
+| 负载 | 说明 |
+| --- | --- |
+| `serial_create` | 顺序发起 N 次 create，最后统一 settle |
+| `parallel_create` | W 个 worker 并发发起 N 次 create，最后统一 settle |
+| `mixed` | 预建 G 个 group；W 个 worker 各自 create / move / remove 自己的 entry，最后统一 settle |
+| `same_entry_contention` | W 个 worker 并发把一个共享 entry 在 group 间移动 |
+
+所有负载都测**端到端墙钟时间**：从发出第一个操作到树收敛
+（`await_tree` / `tree.await()`）。每个负载先 warm-up 一轮，再取
+`rounds` 轮的中位数。两侧都注册无操作插件，并关闭日志与写回。
+
+## 运行
+
+```sh
+# Rust + JS，并排输出对比表（JS 侧依赖需先安装）
+scripts/bench.sh [workers] [size] [rounds]
+
+# 仅 Rust
+cargo run -p cordis-loader --release --example tree_bench -- 4 1000 5
+
+# 仅 JS（在 JS 仓库内，先 yarn install）
+yarn tsx bench/tree-bench.ts 4 1000 5
+```
+
+JS 仓库默认取 `$HOME/codespace/cordis`，可用 `JS_CORDIS_ROOT` 覆盖。
+
+## 如何解读
+
+两边运行时形态不同，单一倍率不能说明全部：
+
+- **线程模型。** Rust 跑在多线程 tokio runtime 上（W 个 worker）；JS 只有
+  一个事件循环。Rust 的 `parallel_create` 展示树随 W 的扩展性；JS 侧只
+  体现交错。
+- **create 语义。** JS `create()` 是异步的，在 entry 的 init 收敛后才
+  resolve；Rust `create()` 立即返回，init 派发给 worker。端到端口径让两
+  者可比，但单次调用延迟不可直接比较。
+- **move。** Rust `move_entry` 在 CAS 内按完整路径重新解析，并且每次移动
+  都重建 context 链；JS `update()` 解析一次 entry 对象后直接改。Rust 单
+  次 move 更重，`mixed` 负载会体现这一点。
+- **同 entry 争抢。** Rust 按 id 重新解析路径，若其他 worker 在“读取 id →
+  提交”之间把 entry 移走，本次 move 会 panic；这些 panic 会被捕获、计数
+  并输出为 `stale_path_panics`。JS 只解析一次对象引用，不会遇到。两侧的
+  吞吐数字都按“尝试次数”统计。
+
+记得 Rust 用 `--release`，在安静的机器上跑，两侧使用相同的
+`workers` / `size` / `rounds` 参数。
