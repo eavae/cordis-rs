@@ -18,6 +18,15 @@ use crate::evaluator::{ConfigEvaluator, MinijinjaEvaluator, evaluate_config};
 pub type WriteCallback = Arc<dyn Fn() + Send + Sync>;
 
 /// A single entry's options (mirrors `EntryOptions` in entry.ts).
+///
+/// # Field admission rule
+///
+/// Typed fields are reserved for attributes the loader core must interpret
+/// (tree structure, activation, dependency injection, context realms).
+/// Plugin-domain configuration must live in `config` (parsed by the plugin)
+/// or `extra` (round-tripped verbatim through `#[serde(flatten)]`) instead
+/// of growing this struct — every typed field has to be mirrored in
+/// `PartialEntryOptions`, `to_sorted_value` and the include patch mechanism.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct EntryOptions {
     /// Stable entry id. Set at creation and immutable afterwards (mirrors
