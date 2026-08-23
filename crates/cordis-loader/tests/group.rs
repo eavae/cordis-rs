@@ -147,6 +147,62 @@ async fn group_initialize_and_disable_chain() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn read_group_removes_group_with_subtree() {
+    async {
+        let root = Context::new();
+        let loader = Loader::new(&root);
+        let tree = loader.tree_handle();
+        let foo_count = Arc::new(AtomicU32::new(0));
+        let dispose_count = Arc::new(AtomicU32::new(0));
+        let foo_count_apply = foo_count.clone();
+        let dispose_count_apply = dispose_count.clone();
+        loader.mock(
+            "foo",
+            Arc::new(move |_ctx: &Context, _config| {
+                foo_count_apply.store(foo_count_apply.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
+                let dispose_count = dispose_count_apply.clone();
+                Effect::Disposer(sync_disposer(move || {
+                    dispose_count.store(dispose_count.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
+                }))
+            }),
+        );
+
+        // A group with one child, read through the group plugin.
+        let g = tree
+            .create(group_opts("G", vec![foo_opts()]), None, 0)
+            .await;
+        tree.await_tree().await;
+        assert_eq!(tree.entries().len(), 2);
+        assert_eq!(foo_count.load(Ordering::SeqCst), 1);
+
+        let g_id = g.id();
+        let foo = g
+            .subgroup()
+            .expect("subgroup")
+            .entries
+            .get(0)
+            .cloned()
+            .expect("child");
+        let foo_id = foo.id();
+        let foo_short = foo_id.rsplit(':').next().unwrap().to_string();
+
+        // Re-reading the root without `G` removes the group and its whole
+        // subtree: entries, indexes and fibers.
+        let root_group = tree.resolve_group(None).expect("root group");
+        loader.read_group(&root_group, vec![]).await;
+        tree.await_tree().await;
+
+        assert_eq!(tree.entries().len(), 0);
+        assert!(tree.resolve(&g_id).is_err());
+        assert!(tree.resolve(&foo_id).is_err());
+        assert!(tree.resolve(&foo_short).is_err());
+        assert_eq!(foo_count.load(Ordering::SeqCst), 1);
+        assert_eq!(dispose_count.load(Ordering::SeqCst), 1);
+    }
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn group_stop_disposes_subtree() {
     async {
         let root = Context::new();

@@ -563,31 +563,7 @@ fn plan_op(state: &TreeState, op: &GroupOp<'_>) -> Result<Option<PlannedChange>,
                 },
             }))
         }
-        GroupOp::RemoveEntry { entry } => {
-            let containing = containing_group(state, entry)?;
-            let chain = chain_to_group(state, &containing).ok_or(CommitError::EntryMissing)?;
-            let removed = collect_subtree_entries(&containing, entry);
-            let mut index = IndexDeltas {
-                parent_of: vec![(entry.key, None)],
-                short_ids: vec![(entry.short_id.clone(), None)],
-                by_ctx: vec![(entry.ctx.inner_ptr(), None)],
-                groups: vec![(entry.key, None)],
-            };
-            for child in &removed {
-                index.parent_of.push((child.key, None));
-                index.short_ids.push((child.short_id.clone(), None));
-                index.by_ctx.push((child.ctx.inner_ptr(), None));
-                index.groups.push((child.key, None));
-            }
-            Ok(Some(PlannedChange {
-                changes: vec![remove_entry_change(chain, entry.clone())],
-                index,
-                outcome: CommitOutcome::Applied {
-                    target_group: None,
-                    removed,
-                },
-            }))
-        }
+        GroupOp::RemoveEntry { entry } => plan_remove(state, entry),
         GroupOp::MoveEntry { entry, parent } => {
             let source = containing_group(state, entry)?;
             let source_chain = chain_to_group(state, &source).ok_or(CommitError::EntryMissing)?;
@@ -662,6 +638,40 @@ fn plan_op(state: &TreeState, op: &GroupOp<'_>) -> Result<Option<PlannedChange>,
             }))
         }
     }
+}
+
+/// Plans the removal of `entry` and its whole subtree: node transform,
+/// reverse-index cleanup for every removed entry, and the removed subtree in
+/// the outcome (for caller-side disposal). Used by [`GroupOp::RemoveEntry`]
+/// and by callers that reconcile membership against a snapshot (e.g. the
+/// loader's `read_group`).
+pub(crate) fn plan_remove(
+    state: &TreeState,
+    entry: &Arc<Entry>,
+) -> Result<Option<PlannedChange>, CommitError> {
+    let containing = containing_group(state, entry)?;
+    let chain = chain_to_group(state, &containing).ok_or(CommitError::EntryMissing)?;
+    let removed = collect_subtree_entries(&containing, entry);
+    let mut index = IndexDeltas {
+        parent_of: vec![(entry.key, None)],
+        short_ids: vec![(entry.short_id.clone(), None)],
+        by_ctx: vec![(entry.ctx.inner_ptr(), None)],
+        groups: vec![(entry.key, None)],
+    };
+    for child in &removed {
+        index.parent_of.push((child.key, None));
+        index.short_ids.push((child.short_id.clone(), None));
+        index.by_ctx.push((child.ctx.inner_ptr(), None));
+        index.groups.push((child.key, None));
+    }
+    Ok(Some(PlannedChange {
+        changes: vec![remove_entry_change(chain, entry.clone())],
+        index,
+        outcome: CommitOutcome::Applied {
+            target_group: None,
+            removed,
+        },
+    }))
 }
 
 /// The group node containing `entry` in the current snapshot.

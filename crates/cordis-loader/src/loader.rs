@@ -15,7 +15,7 @@ use crate::entry::{Entry, EntryOptions, EntryTree, PartialEntryOptions};
 use crate::evaluator::{ConfigEvaluator, EvalEnv};
 use crate::group_tree::{
     CommitError, CommitOutcome, EntryGroup, IndexDeltas, PlannedChange, StructuralChange,
-    TreeState, group_owner_key, live_group_chain, rebuild_group,
+    TreeState, group_owner_key, live_group_chain, plan_remove, rebuild_group,
 };
 use crate::so::{NativePluginLoader, PluginArtifact, PluginLoader};
 
@@ -425,13 +425,26 @@ impl Loader {
                         rebuild_group(node, final_entries.clone(), node.subgroups.clone())
                     }),
                 };
+                let mut changes = vec![change];
                 let mut index = IndexDeltas::default();
                 for entry in &local_removed {
-                    index.parent_of.push((entry.key, None));
-                    // Drop the removed entry's group node too (if any).
-                    index.groups.push((entry.key, None));
-                    index.short_ids.push((entry.short_id.clone(), None));
-                    index.by_ctx.push((entry.ctx.inner_ptr(), None));
+                    // Removal mirrors `GroupOp::RemoveEntry`: the whole
+                    // subtree leaves the tree, its indexes are cleaned, and
+                    // its fibers are disposed with the removed entry's.
+                    let planned = plan_remove(old, entry)
+                        .expect("removed entry in tree")
+                        .expect("remove always plans");
+                    changes.extend(planned.changes);
+                    index.parent_of.extend(planned.index.parent_of);
+                    index.short_ids.extend(planned.index.short_ids);
+                    index.by_ctx.extend(planned.index.by_ctx);
+                    index.groups.extend(planned.index.groups);
+                    if let CommitOutcome::Applied {
+                        removed: subtree, ..
+                    } = planned.outcome
+                    {
+                        removed.extend(subtree);
+                    }
                 }
                 for entry in &created {
                     index
@@ -452,7 +465,7 @@ impl Loader {
                         .cloned(),
                 );
                 Ok(Some(PlannedChange {
-                    changes: vec![change],
+                    changes,
                     index,
                     outcome: CommitOutcome::default(),
                 }))
