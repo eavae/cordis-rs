@@ -413,8 +413,8 @@ pub struct ServiceShadow {
 ///
 /// The framework constructs a [`ShadowContext`] for callable invocations
 /// ([`Context::invoke_named`]); callers of regular service methods construct
-/// one explicitly (typically with [`Self::for_service`] and the callee's
-/// shadow from [`Context::shadow_of`]).
+/// one explicitly with [`ShadowContext::new`] and the callee's shadow from
+/// [`Context::shadow_of`].
 #[derive(Clone, Debug)]
 pub struct ShadowContext {
     /// The service's own registration context (its shadow).
@@ -438,17 +438,6 @@ impl ShadowContext {
     /// The caller's context (intercept / fiber / chain-read scope).
     pub fn caller(&self) -> &Context {
         &self.caller
-    }
-
-    /// Returns the context for calling into another service from this
-    /// method: the callee's shadow becomes `own`, while the caller chain
-    /// stays unchanged (mirrors the JS trace, where each service hop only
-    /// replaces the shadow and keeps the original access chain).
-    pub fn for_service(&self, next_own: Context) -> Self {
-        Self {
-            own: next_own,
-            caller: self.caller.clone(),
-        }
     }
 
     /// Dynamic dependency read through the service's own scope (mirrors
