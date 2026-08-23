@@ -118,7 +118,7 @@ async fn no_save_skips_write_back() {
             )
             .await
             .unwrap();
-        let data = loader.data();
+        let data = loader.entry_options();
         assert_eq!(
             data[0].config,
             Some(yaml_value(&[("a", 1)])),
@@ -163,7 +163,7 @@ async fn child_fiber_does_not_write_back() {
             )
             .await
             .unwrap();
-        let data = loader.data();
+        let data = loader.entry_options();
         assert_eq!(
             data[0].config,
             Some(yaml_value(&[("a", 1)])),
@@ -191,7 +191,7 @@ async fn normal_update_still_writes_back() {
             )
             .await
             .unwrap();
-        let data = loader.data();
+        let data = loader.entry_options();
         assert_eq!(data[0].config, Some(yaml_value(&[("a", 3)])));
     }
     .await;

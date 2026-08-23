@@ -653,8 +653,9 @@ impl Loader {
             .expect("entry fiber")
     }
 
-    /// The raw entry data (test helper, mirrors `loader.data`).
-    pub fn data(&self) -> Vec<EntryOptions> {
+    /// The raw options of every entry in the tree (test helper, mirrors
+    /// `loader.data`).
+    pub fn entry_options(&self) -> Vec<EntryOptions> {
         self.tree
             .entries()
             .iter()

@@ -170,7 +170,7 @@ async fn plugin_self_update_writes_back_config() {
             .await
             .unwrap();
 
-        let data = loader.data();
+        let data = loader.entry_options();
         assert_eq!(data.len(), 1);
         assert_eq!(data[0].config, Some(config));
     }
@@ -184,12 +184,12 @@ async fn plugin_self_dispose_marks_disabled() {
         let loader = Loader::new(&root);
         loader.mock("foo", counter_plugin(Arc::new(AtomicU32::new(0))));
         loader.read(vec![opts("1", "foo", false)]).await;
-        assert_eq!(loader.data()[0].disabled, None);
+        assert_eq!(loader.entry_options()[0].disabled, None);
 
         loader.expect_fiber("1").dispose().await;
         tokio::task::yield_now().await;
 
-        let data = loader.data();
+        let data = loader.entry_options();
         assert_eq!(data.len(), 1);
         assert_eq!(data[0].disabled, Some(true));
     }
