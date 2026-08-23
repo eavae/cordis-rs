@@ -8,17 +8,19 @@ pub mod config;
 pub mod context_bridge;
 pub mod entry;
 pub mod evaluator;
+mod group_tree;
 pub mod host_runtime;
 pub mod loader;
 pub mod plugin_meta;
 pub mod so;
 
 pub use config::{atomic_write, parse_config, serialize_config, to_sorted_value};
-pub use entry::{Entry, EntryGroup, EntryOptions, EntryTree, IsolateValue, PartialEntryOptions};
+pub use entry::{Entry, EntryOptions, EntryTree, IsolateValue, PartialEntryOptions};
 pub use evaluator::{
     ConfigEvaluator, EvalEnv, EvalError, MinijinjaEvaluator, MinijinjaFunction, evaluate_config,
     reject_exprs,
 };
+pub use group_tree::EntryGroup;
 pub use host_runtime::{HostRuntime, host_spawn};
 pub use loader::{Loader, LoaderIntercept, group_plugin};
 pub use plugin_meta::PluginMeta;

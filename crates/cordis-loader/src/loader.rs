@@ -11,11 +11,12 @@ use cordis_core::{
 };
 
 use crate::context_bridge::PluginHandlePtr;
-use crate::entry::{
-    Entry, EntryGroup, EntryOptions, EntryTree, PartialEntryOptions, StructuralChange, TreeState,
-    group_owner_key, live_group_chain, rebuild_group, rebuild_tree,
-};
+use crate::entry::{Entry, EntryOptions, EntryTree, PartialEntryOptions};
 use crate::evaluator::{ConfigEvaluator, EvalEnv};
+use crate::group_tree::{
+    CommitError, CommitOutcome, EntryGroup, IndexDeltas, PlannedChange, StructuralChange,
+    TreeState, group_owner_key, live_group_chain, rebuild_group,
+};
 use crate::so::{NativePluginLoader, PluginArtifact, PluginLoader};
 
 /// The plugin loader service (mirrors `Loader` in loader/index.ts).
@@ -363,7 +364,10 @@ impl Loader {
             let mut created: Vec<Arc<Entry>> = Vec::new();
             let mut removed: Vec<Arc<Entry>> = Vec::new();
             let mut to_init: Vec<Arc<Entry>> = Vec::new();
-            self.tree.state.rcu(|old| {
+            // The membership reconciliation must run against the committed
+            // snapshot (rcu retries on contention), so it lives inside the
+            // planner handed to the commit engine.
+            let plan = |old: &TreeState| -> Result<Option<PlannedChange>, CommitError> {
                 updates.clear();
                 created.clear();
                 removed.clear();
@@ -421,23 +425,25 @@ impl Loader {
                         rebuild_group(node, final_entries.clone(), node.subgroups.clone())
                     }),
                 };
-                let mut parent_of = old.parent_of.clone();
-                let mut groups = old.groups.clone();
-                let mut short_ids = old.short_ids.clone();
-                let mut by_ctx = old.by_ctx.clone();
+                let mut index = IndexDeltas::default();
                 for entry in &local_removed {
-                    parent_of.remove(&entry.key);
+                    index.parent_of.push((entry.key, None));
                     // Drop the removed entry's group node too (if any).
-                    groups.remove(&entry.key);
-                    short_ids.remove(entry.short_id.as_ref());
-                    by_ctx.remove(&entry.ctx.inner_ptr());
+                    index.groups.push((entry.key, None));
+                    index.short_ids.push((entry.short_id.clone(), None));
+                    index.by_ctx.push((entry.ctx.inner_ptr(), None));
                 }
                 for entry in &created {
-                    parent_of.insert(entry.key, group_owner_key(&group));
-                    short_ids.insert(entry.short_id.clone(), entry.clone());
-                    by_ctx.insert(entry.ctx.inner_ptr(), entry.clone());
+                    index
+                        .parent_of
+                        .push((entry.key, Some(group_owner_key(&group))));
+                    index
+                        .short_ids
+                        .push((entry.short_id.clone(), Some(entry.clone())));
+                    index
+                        .by_ctx
+                        .push((entry.ctx.inner_ptr(), Some(entry.clone())));
                 }
-                let new_root = rebuild_tree(&old.root, &[change], &mut groups);
                 removed.extend(local_removed);
                 to_init.extend(
                     next_entries
@@ -445,14 +451,13 @@ impl Loader {
                         .filter(|entry| entry.fiber.lock().is_none())
                         .cloned(),
                 );
-                Arc::new(TreeState {
-                    root: new_root,
-                    parent_of,
-                    groups,
-                    short_ids,
-                    by_ctx,
-                })
-            });
+                Ok(Some(PlannedChange {
+                    changes: vec![change],
+                    index,
+                    outcome: CommitOutcome::default(),
+                }))
+            };
+            self.tree.state.commit_with(plan).expect("group");
             (updates, created, removed, to_init)
         };
 
