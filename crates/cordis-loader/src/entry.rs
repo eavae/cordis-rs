@@ -1014,13 +1014,13 @@ impl EntryTree {
             .expect("attached subgroup")
     }
 
-    /// The current node for `group`, resolving through its owning entry so
+    /// The live node for `group`, resolving through its owning entry so
     /// stale handles stay valid. Structural nodes are immutable snapshots:
     /// callers holding a group handle across commits should re-resolve
     /// before reading its lists.
-    pub fn current_group(&self, group: &Arc<EntryGroup>) -> Arc<EntryGroup> {
+    pub fn live_group(&self, group: &Arc<EntryGroup>) -> Arc<EntryGroup> {
         let state = self.state.load_full();
-        current_group_chain(&state, group)
+        live_group_chain(&state, group)
             .map(|(group, _)| group)
             .unwrap_or_else(|| group.clone())
     }
@@ -1188,9 +1188,9 @@ fn chain_to_group(state: &TreeState, group: &Arc<EntryGroup>) -> Option<Vec<Arc<
     Some(chain)
 }
 
-/// Resolves the current node and root-first chain for `group` (which may be
+/// Resolves the live node and root-first chain for `group` (which may be
 /// stale), using the owning entry's key.
-pub(crate) fn current_group_chain(
+pub(crate) fn live_group_chain(
     state: &TreeState,
     group: &Arc<EntryGroup>,
 ) -> Option<(Arc<EntryGroup>, Vec<Arc<EntryGroup>>)> {

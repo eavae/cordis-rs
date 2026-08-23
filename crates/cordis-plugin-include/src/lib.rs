@@ -259,7 +259,7 @@ async fn mount_include(
             tokio::task::yield_now().await;
             // Re-resolve the current subgroup node: structural snapshots are
             // immutable, so the captured handle may be stale after reloads.
-            let subgroup = tree.current_group(&subgroup);
+            let subgroup = tree.live_group(&subgroup);
             let _ = state.write_file(&subgroup);
             state.pending.store(false, Ordering::Release);
         });
@@ -295,7 +295,7 @@ async fn reload_if_owned(
     let patched = apply_patches(data, config.patches.as_deref().unwrap_or_default(), ctx);
     // Re-resolve the current subgroup node: structural snapshots are
     // immutable, so the captured handle may be stale after reloads.
-    let subgroup = loader.tree_handle().current_group(subgroup);
+    let subgroup = loader.tree_handle().live_group(subgroup);
     loader.read_group(&subgroup, patched).await;
     true
 }

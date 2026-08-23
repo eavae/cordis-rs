@@ -13,7 +13,7 @@ use cordis_core::{
 use crate::context_bridge::PluginHandlePtr;
 use crate::entry::{
     Entry, EntryGroup, EntryOptions, EntryTree, PartialEntryOptions, StructuralChange, TreeState,
-    current_group_chain, group_owner_key, rebuild_group, rebuild_tree,
+    group_owner_key, live_group_chain, rebuild_group, rebuild_tree,
 };
 use crate::evaluator::{ConfigEvaluator, EvalEnv};
 use crate::so::{NativePluginLoader, PluginArtifact, PluginLoader, SoPlugin};
@@ -321,8 +321,7 @@ impl Loader {
                     let _ = ctx.fiber().effect(
                         move || {
                             Effect::Disposer(cordis_core::sync_disposer(move || {
-                                let subgroup =
-                                    stop_loader.tree_handle().current_group(&stop_subgroup);
+                                let subgroup = stop_loader.tree_handle().live_group(&stop_subgroup);
                                 let entries: Vec<Arc<Entry>> =
                                     subgroup.entries.iter().cloned().collect();
                                 for entry in entries {
@@ -369,7 +368,7 @@ impl Loader {
                 created.clear();
                 removed.clear();
                 to_init.clear();
-                let (group, chain) = current_group_chain(old, group).expect("group");
+                let (group, chain) = live_group_chain(old, group).expect("group");
                 let mut next_entries: Vec<Arc<Entry>> = Vec::new();
                 for options in &configs {
                     if options.group == Some(true) {
