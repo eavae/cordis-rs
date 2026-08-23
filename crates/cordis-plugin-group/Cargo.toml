@@ -11,7 +11,4 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-cordis-core = { path = "../cordis-core" }
 cordis-loader = { path = "../cordis-loader" }
-serde.workspace = true
-

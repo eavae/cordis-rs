@@ -21,8 +21,6 @@ cordis-plugin-include = { path = "../cordis-plugin-include" }
 cordis-plugin-hmr = { path = "../cordis-plugin-hmr" }
 cordis-plugin-logger-console = { path = "../cordis-plugin-logger-console" }
 tokio.workspace = true
-serde.workspace = true
-serde_yaml_ng.workspace = true
 anyhow.workspace = true
 
 [dev-dependencies]

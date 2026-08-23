@@ -218,8 +218,6 @@ dependencies = [
  "cordis-plugin-hmr",
  "cordis-plugin-include",
  "cordis-plugin-logger-console",
- "serde",
- "serde_yaml_ng",
  "tokio",
 ]
 
@@ -299,7 +297,6 @@ dependencies = [
 name = "cordis-loader"
 version = "4.0.0-rc.8"
 dependencies = [
- "anyhow",
  "arc-swap",
  "async-ffi",
  "cordis-core",
@@ -328,16 +325,13 @@ dependencies = [
 name = "cordis-plugin-group"
 version = "4.0.0-rc.8"
 dependencies = [
- "cordis-core",
  "cordis-loader",
- "serde",
 ]
 
 [[package]]
 name = "cordis-plugin-hmr"
 version = "4.0.0-rc.8"
 dependencies = [
- "anyhow",
  "cordis-core",
  "cordis-loader",
  "cordis-plugin-include",
@@ -345,7 +339,6 @@ dependencies = [
  "notify",
  "parking_lot",
  "serde",
- "serde_json",
  "serde_yaml_ng",
  "tokio",
 ]
@@ -354,7 +347,6 @@ dependencies = [
 name = "cordis-plugin-include"
 version = "4.0.0-rc.8"
 dependencies = [
- "anyhow",
  "cordis-core",
  "cordis-loader",
  "parking_lot",
