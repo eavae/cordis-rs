@@ -390,9 +390,9 @@ pub(crate) enum GroupOp<'a> {
         parent: Option<&'a str>,
         position: usize,
     },
-    /// Removes `entry` and its subtree from the tree, dropping its group
-    /// node and flat indexes. The committed snapshot's removed subtree is
-    /// reported in the outcome.
+    /// Removes `entry` and its subtree from the tree, dropping every
+    /// removed entry's group node and flat indexes. The committed
+    /// snapshot's removed subtree is reported in the outcome.
     RemoveEntry { entry: Arc<Entry> },
     /// Moves `entry` (and its subgroup) to the end of `parent`'s entry list
     /// in one transaction. Same-group moves and moves into the entry's own
@@ -428,7 +428,7 @@ pub(crate) struct IndexDeltas {
 }
 
 /// What a commit did, for caller-side side effects.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Debug)]
 pub(crate) enum CommitOutcome {
     /// Nothing changed (no-op commit).
     #[default]
@@ -567,14 +567,21 @@ fn plan_op(state: &TreeState, op: &GroupOp<'_>) -> Result<Option<PlannedChange>,
             let containing = containing_group(state, entry)?;
             let chain = chain_to_group(state, &containing).ok_or(CommitError::EntryMissing)?;
             let removed = collect_subtree_entries(&containing, entry);
+            let mut index = IndexDeltas {
+                parent_of: vec![(entry.key, None)],
+                short_ids: vec![(entry.short_id.clone(), None)],
+                by_ctx: vec![(entry.ctx.inner_ptr(), None)],
+                groups: vec![(entry.key, None)],
+            };
+            for child in &removed {
+                index.parent_of.push((child.key, None));
+                index.short_ids.push((child.short_id.clone(), None));
+                index.by_ctx.push((child.ctx.inner_ptr(), None));
+                index.groups.push((child.key, None));
+            }
             Ok(Some(PlannedChange {
                 changes: vec![remove_entry_change(chain, entry.clone())],
-                index: IndexDeltas {
-                    parent_of: vec![(entry.key, None)],
-                    short_ids: vec![(entry.short_id.clone(), None)],
-                    by_ctx: vec![(entry.ctx.inner_ptr(), None)],
-                    groups: vec![(entry.key, None)],
-                },
+                index,
                 outcome: CommitOutcome::Applied {
                     target_group: None,
                     removed,
@@ -805,4 +812,632 @@ fn apply_plan(old: &TreeState, planned: PlannedChange) -> Arc<TreeState> {
         short_ids,
         by_ctx,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use cordis_core::Context;
+
+    use super::*;
+    use crate::entry::{Entry, EntryOptions, EntryTree};
+
+    fn options(id: &str) -> EntryOptions {
+        EntryOptions {
+            id: id.to_string(),
+            name: id.to_string(),
+            config: None,
+            group: None,
+            disabled: None,
+            inject: None,
+            isolate: None,
+            intercept: None,
+            extra: HashMap::new(),
+        }
+    }
+
+    fn new_entry(tree: &Arc<EntryTree>, parent: &Arc<EntryGroup>, id: &str) -> Arc<Entry> {
+        Entry::new(tree.clone(), parent.clone(), options(id))
+    }
+
+    fn root(tree: &Arc<EntryTree>) -> Arc<EntryGroup> {
+        tree.state.load_full().root.clone()
+    }
+
+    fn subgroup_of(owner: &Arc<Entry>) -> Arc<EntryGroup> {
+        Arc::new(EntryGroup {
+            ctx: owner.ctx.clone(),
+            entry: Some(owner.clone()),
+            entries: im::Vector::new(),
+            subgroups: Arc::new(Vec::new()),
+        })
+    }
+
+    #[test]
+    fn insert_entry_registers_indexes() {
+        let tree = EntryTree::new(&Context::new());
+        let entry = new_entry(&tree, &root(&tree), "a");
+        let outcome = tree
+            .state
+            .commit(&[GroupOp::InsertEntry {
+                entry: entry.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .expect("insert");
+        assert!(matches!(outcome, CommitOutcome::Applied { .. }));
+        let state = tree.state.load_full();
+        assert_eq!(state.parent_of.get(&entry.key), Some(&0));
+        assert!(Arc::ptr_eq(
+            state.short_ids.get(&entry.short_id).expect("short id"),
+            &entry,
+        ));
+        assert!(Arc::ptr_eq(
+            state.by_ctx.get(&entry.ctx.inner_ptr()).expect("by ctx"),
+            &entry,
+        ));
+        assert!(state.root.entries.iter().any(|e| Arc::ptr_eq(e, &entry)));
+    }
+
+    #[test]
+    fn insert_entry_respects_position_and_clamps() {
+        let tree = EntryTree::new(&Context::new());
+        let a = new_entry(&tree, &root(&tree), "a");
+        let b = new_entry(&tree, &root(&tree), "b");
+        let c = new_entry(&tree, &root(&tree), "c");
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: a.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: b.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: c.clone(),
+                parent: None,
+                position: 999,
+            }])
+            .unwrap();
+        let state = tree.state.load_full();
+        let ids: Vec<&str> = state
+            .root
+            .entries
+            .iter()
+            .map(|entry| entry.short_id.as_ref())
+            .collect();
+        assert_eq!(ids, vec!["b", "a", "c"]);
+    }
+
+    #[test]
+    fn remove_entry_cleans_indexes_and_reports_subtree() {
+        let tree = EntryTree::new(&Context::new());
+        let g = new_entry(&tree, &root(&tree), "g");
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: g.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        let subgroup = subgroup_of(&g);
+        tree.state
+            .commit(&[GroupOp::InsertSubgroup {
+                entry: g.clone(),
+                subgroup: subgroup.clone(),
+            }])
+            .unwrap();
+        let x = Entry::new(tree.clone(), subgroup.clone(), options("x"));
+        let y = Entry::new(tree.clone(), subgroup.clone(), options("y"));
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: x.clone(),
+                parent: Some("g"),
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: y.clone(),
+                parent: Some("g"),
+                position: 0,
+            }])
+            .unwrap();
+
+        let outcome = tree
+            .state
+            .commit(&[GroupOp::RemoveEntry { entry: g.clone() }])
+            .unwrap();
+        let removed = match outcome {
+            CommitOutcome::Applied { removed, .. } => removed,
+            CommitOutcome::Noop => panic!("remove must apply"),
+        };
+        assert_eq!(removed.len(), 2);
+        assert!(removed.iter().any(|entry| Arc::ptr_eq(entry, &x)));
+        assert!(removed.iter().any(|entry| Arc::ptr_eq(entry, &y)));
+
+        let state = tree.state.load_full();
+        assert!(!state.parent_of.contains_key(&g.key));
+        assert!(!state.groups.contains_key(&g.key));
+        assert!(!state.short_ids.contains_key(&g.short_id));
+        assert!(!state.by_ctx.contains_key(&g.ctx.inner_ptr()));
+        assert!(
+            state
+                .root
+                .entries
+                .iter()
+                .all(|entry| !Arc::ptr_eq(entry, &g))
+        );
+        assert!(!state.short_ids.contains_key(&x.short_id));
+        assert!(!state.short_ids.contains_key(&y.short_id));
+        assert!(!state.parent_of.contains_key(&x.key));
+        assert!(!state.by_ctx.contains_key(&x.ctx.inner_ptr()));
+        assert!(!state.parent_of.contains_key(&y.key));
+        assert!(!state.by_ctx.contains_key(&y.ctx.inner_ptr()));
+    }
+
+    #[test]
+    fn move_entry_reparents_and_carries_its_subgroup() {
+        let tree = EntryTree::new(&Context::new());
+        let g = new_entry(&tree, &root(&tree), "g");
+        let a = new_entry(&tree, &root(&tree), "a");
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: g.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: a.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        let subgroup_g = subgroup_of(&g);
+        tree.state
+            .commit(&[GroupOp::InsertSubgroup {
+                entry: g.clone(),
+                subgroup: subgroup_g.clone(),
+            }])
+            .unwrap();
+        // `a` owns a subgroup with a child; the whole node must follow `a`.
+        let subgroup_a = subgroup_of(&a);
+        tree.state
+            .commit(&[GroupOp::InsertSubgroup {
+                entry: a.clone(),
+                subgroup: subgroup_a.clone(),
+            }])
+            .unwrap();
+        let z = Entry::new(tree.clone(), subgroup_a.clone(), options("z"));
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: z.clone(),
+                parent: Some("a"),
+                position: 0,
+            }])
+            .unwrap();
+        // Inserting `z` rebuilt `a`'s subgroup node; resolve the live one.
+        let subgroup_a = tree.state.load_full().groups.get(&a.key).unwrap().clone();
+
+        let outcome = tree
+            .state
+            .commit(&[GroupOp::MoveEntry {
+                entry: a.clone(),
+                parent: Some("g"),
+            }])
+            .unwrap();
+        let CommitOutcome::Applied { target_group, .. } = outcome else {
+            panic!("move must apply");
+        };
+        // The outcome carries the plan-time target (its ctx is stable across
+        // rebuilds).
+        assert!(Arc::ptr_eq(&target_group.expect("target"), &subgroup_g));
+
+        let state = tree.state.load_full();
+        assert_eq!(state.parent_of.get(&a.key), Some(&g.key));
+        assert!(
+            state
+                .root
+                .entries
+                .iter()
+                .all(|entry| !Arc::ptr_eq(entry, &a))
+        );
+        let live_target = state.groups.get(&g.key).expect("g subgroup");
+        assert!(
+            live_target
+                .entries
+                .iter()
+                .any(|entry| Arc::ptr_eq(entry, &a))
+        );
+        let moved_subgroup = live_target
+            .subgroups
+            .iter()
+            .find(|(owner, _)| Arc::ptr_eq(owner, &a))
+            .map(|(_, subgroup)| subgroup.clone())
+            .expect("a subgroup moved along");
+        assert!(Arc::ptr_eq(&moved_subgroup, &subgroup_a));
+        assert!(
+            subgroup_a
+                .entries
+                .iter()
+                .any(|entry| Arc::ptr_eq(entry, &z))
+        );
+        // The child's containing group is still `a`'s own subgroup.
+        assert_eq!(state.parent_of.get(&z.key), Some(&a.key));
+    }
+
+    #[test]
+    fn move_entry_same_group_is_noop() {
+        let tree = EntryTree::new(&Context::new());
+        let a = new_entry(&tree, &root(&tree), "a");
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: a.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        let before = tree.state.load_full();
+        let outcome = tree
+            .state
+            .commit(&[GroupOp::MoveEntry {
+                entry: a.clone(),
+                parent: None,
+            }])
+            .unwrap();
+        assert!(matches!(outcome, CommitOutcome::Noop));
+        let after = tree.state.load_full();
+        assert!(Arc::ptr_eq(&before.root, &after.root));
+    }
+
+    #[test]
+    fn move_entry_into_own_subtree_is_noop() {
+        let tree = EntryTree::new(&Context::new());
+        let g = new_entry(&tree, &root(&tree), "g");
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: g.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertSubgroup {
+                entry: g.clone(),
+                subgroup: subgroup_of(&g),
+            }])
+            .unwrap();
+        let before = tree.state.load_full();
+        let outcome = tree
+            .state
+            .commit(&[GroupOp::MoveEntry {
+                entry: g.clone(),
+                parent: Some("g"),
+            }])
+            .unwrap();
+        assert!(matches!(outcome, CommitOutcome::Noop));
+        let after = tree.state.load_full();
+        assert!(Arc::ptr_eq(&before.root, &after.root));
+    }
+
+    #[test]
+    fn missing_entry_errors_and_keeps_state() {
+        let tree = EntryTree::new(&Context::new());
+        let ghost = new_entry(&tree, &root(&tree), "ghost");
+        let before = tree.state.load_full();
+        let error = tree
+            .state
+            .commit(&[GroupOp::RemoveEntry {
+                entry: ghost.clone(),
+            }])
+            .unwrap_err();
+        assert!(matches!(error, CommitError::EntryMissing));
+        let error = tree
+            .state
+            .commit(&[GroupOp::MoveEntry {
+                entry: ghost.clone(),
+                parent: None,
+            }])
+            .unwrap_err();
+        assert!(matches!(error, CommitError::EntryMissing));
+        let after = tree.state.load_full();
+        assert!(Arc::ptr_eq(&before.root, &after.root));
+    }
+
+    #[test]
+    fn unresolvable_parent_reports_message() {
+        let tree = EntryTree::new(&Context::new());
+        let a = new_entry(&tree, &root(&tree), "a");
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: a.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        let error = tree
+            .state
+            .commit(&[GroupOp::MoveEntry {
+                entry: a.clone(),
+                parent: Some("nope"),
+            }])
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            CommitError::Message(message) if message.contains("cannot resolve parent group")
+        ));
+    }
+
+    #[test]
+    fn insert_subgroup_attaches_and_noops_on_duplicate() {
+        let tree = EntryTree::new(&Context::new());
+        let g = new_entry(&tree, &root(&tree), "g");
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: g.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        let subgroup = subgroup_of(&g);
+        let outcome = tree
+            .state
+            .commit(&[GroupOp::InsertSubgroup {
+                entry: g.clone(),
+                subgroup: subgroup.clone(),
+            }])
+            .unwrap();
+        assert!(matches!(outcome, CommitOutcome::Applied { .. }));
+        let state = tree.state.load_full();
+        assert!(Arc::ptr_eq(
+            state.groups.get(&g.key).expect("group node"),
+            &subgroup,
+        ));
+        let before = tree.state.load_full();
+        let outcome = tree
+            .state
+            .commit(&[GroupOp::InsertSubgroup {
+                entry: g.clone(),
+                subgroup: subgroup_of(&g),
+            }])
+            .unwrap();
+        assert!(matches!(outcome, CommitOutcome::Noop));
+        let after = tree.state.load_full();
+        assert!(Arc::ptr_eq(&before.root, &after.root));
+    }
+
+    #[test]
+    fn multi_op_commit_applies_all_ops() {
+        let tree = EntryTree::new(&Context::new());
+        let g = new_entry(&tree, &root(&tree), "g");
+        let a = new_entry(&tree, &root(&tree), "a");
+        let b = new_entry(&tree, &root(&tree), "b");
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: g.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: a.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: b.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertSubgroup {
+                entry: g.clone(),
+                subgroup: subgroup_of(&g),
+            }])
+            .unwrap();
+
+        let outcome = tree
+            .state
+            .commit(&[
+                GroupOp::RemoveEntry { entry: b.clone() },
+                GroupOp::MoveEntry {
+                    entry: a.clone(),
+                    parent: Some("g"),
+                },
+            ])
+            .unwrap();
+        assert!(matches!(outcome, CommitOutcome::Applied { .. }));
+        let state = tree.state.load_full();
+        assert!(!state.short_ids.contains_key(&b.short_id));
+        assert_eq!(state.parent_of.get(&a.key), Some(&g.key));
+        let live_target = state.groups.get(&g.key).expect("g subgroup");
+        assert!(
+            live_target
+                .entries
+                .iter()
+                .any(|entry| Arc::ptr_eq(entry, &a))
+        );
+    }
+
+    #[test]
+    fn indexes_stay_consistent_with_the_tree() {
+        let tree = EntryTree::new(&Context::new());
+        let g = new_entry(&tree, &root(&tree), "g");
+        let a = new_entry(&tree, &root(&tree), "a");
+        let x = new_entry(&tree, &root(&tree), "x");
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: g.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: a.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertSubgroup {
+                entry: g.clone(),
+                subgroup: subgroup_of(&g),
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: x.clone(),
+                parent: Some("g"),
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::MoveEntry {
+                entry: a.clone(),
+                parent: Some("g"),
+            }])
+            .unwrap();
+
+        let state = tree.state.load_full();
+        let mut parent_of = HashMap::new();
+        let mut short_ids = Vec::new();
+        let mut by_ctx = Vec::new();
+        let mut groups = HashMap::new();
+        fn walk(
+            node: &Arc<EntryGroup>,
+            parent_of: &mut HashMap<u64, u64>,
+            short_ids: &mut Vec<Arc<Entry>>,
+            by_ctx: &mut Vec<Arc<Entry>>,
+            groups: &mut HashMap<u64, Arc<EntryGroup>>,
+        ) {
+            groups.insert(group_owner_key(node), node.clone());
+            for entry in node.entries.iter() {
+                parent_of.insert(entry.key, group_owner_key(node));
+                short_ids.push(entry.clone());
+                by_ctx.push(entry.clone());
+                if let Some((_, subgroup)) = node
+                    .subgroups
+                    .iter()
+                    .find(|(owner, _)| Arc::ptr_eq(owner, entry))
+                {
+                    walk(subgroup, parent_of, short_ids, by_ctx, groups);
+                }
+            }
+        }
+        walk(
+            &state.root,
+            &mut parent_of,
+            &mut short_ids,
+            &mut by_ctx,
+            &mut groups,
+        );
+
+        assert_eq!(state.parent_of.len(), parent_of.len());
+        for (key, owner) in &parent_of {
+            assert_eq!(state.parent_of.get(key), Some(owner));
+        }
+        assert_eq!(state.groups.len(), groups.len());
+        for (key, node) in &groups {
+            assert!(Arc::ptr_eq(
+                state.groups.get(key).expect("group node"),
+                node,
+            ));
+        }
+        assert_eq!(state.short_ids.len(), short_ids.len());
+        for entry in &short_ids {
+            assert!(Arc::ptr_eq(
+                state.short_ids.get(&entry.short_id).expect("short id"),
+                entry,
+            ));
+        }
+        assert_eq!(state.by_ctx.len(), by_ctx.len());
+        for entry in &by_ctx {
+            assert!(Arc::ptr_eq(
+                state.by_ctx.get(&entry.ctx.inner_ptr()).expect("by ctx"),
+                entry,
+            ));
+        }
+    }
+
+    #[test]
+    fn structural_sharing_keeps_untouched_subtrees() {
+        let tree = EntryTree::new(&Context::new());
+        let g = new_entry(&tree, &root(&tree), "g");
+        let h = new_entry(&tree, &root(&tree), "h");
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: g.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: h.clone(),
+                parent: None,
+                position: 0,
+            }])
+            .unwrap();
+        let subgroup_g = subgroup_of(&g);
+        let subgroup_h = subgroup_of(&h);
+        tree.state
+            .commit(&[GroupOp::InsertSubgroup {
+                entry: g.clone(),
+                subgroup: subgroup_g.clone(),
+            }])
+            .unwrap();
+        tree.state
+            .commit(&[GroupOp::InsertSubgroup {
+                entry: h.clone(),
+                subgroup: subgroup_h.clone(),
+            }])
+            .unwrap();
+
+        // Mutate `g`'s branch; `h`'s subgroup node must keep its identity.
+        let x = Entry::new(tree.clone(), subgroup_g.clone(), options("x"));
+        tree.state
+            .commit(&[GroupOp::InsertEntry {
+                entry: x.clone(),
+                parent: Some("g"),
+                position: 0,
+            }])
+            .unwrap();
+        let state = tree.state.load_full();
+        assert!(Arc::ptr_eq(
+            state.groups.get(&h.key).expect("h subgroup"),
+            &subgroup_h,
+        ));
+    }
+
+    #[test]
+    fn commit_with_planner_noop_keeps_state() {
+        let tree = EntryTree::new(&Context::new());
+        let before = tree.state.load_full();
+        let outcome = tree.state.commit_with(|_| Ok(None)).unwrap();
+        assert!(matches!(outcome, CommitOutcome::Noop));
+        let after = tree.state.load_full();
+        assert!(Arc::ptr_eq(&before.root, &after.root));
+
+        let error = tree
+            .state
+            .commit_with(|_| Err(CommitError::Message("boom".to_string())))
+            .unwrap_err();
+        assert!(matches!(error, CommitError::Message(message) if message == "boom"));
+    }
 }
