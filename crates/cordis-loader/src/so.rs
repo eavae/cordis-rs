@@ -343,10 +343,10 @@ pub trait PluginArtifact: Send {
     /// The plugin instance handle (created by [`Self::create`]).
     fn handle_ptr(&self) -> Option<*mut PluginHandle>;
 
-    /// Creates the plugin instance against the host vtable.
+    /// Initializes the plugin instance against the host vtable.
     ///
     /// The `log` callback must remain valid for the artifact's lifetime.
-    fn create(&mut self, log: extern "C" fn(*const std::ffi::c_char)) -> Result<(), String>;
+    fn initialize(&mut self, log: extern "C" fn(*const std::ffi::c_char)) -> Result<(), String>;
 }
 
 impl PluginArtifact for SoPlugin {
@@ -370,7 +370,7 @@ impl PluginArtifact for SoPlugin {
         self.handle_ptr()
     }
 
-    fn create(&mut self, log: extern "C" fn(*const std::ffi::c_char)) -> Result<(), String> {
+    fn initialize(&mut self, log: extern "C" fn(*const std::ffi::c_char)) -> Result<(), String> {
         // SAFETY: the caller keeps the artifact on one thread (the
         // `PluginLoader` load contract); the log callback outlives the call.
         let handle = unsafe { self.create(log) };

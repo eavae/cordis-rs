@@ -632,7 +632,7 @@ impl Loader {
             // SAFETY: each artifact is only used on the calling thread.
             let mut artifact = unsafe { loader.load(&path) }.map_err(|error| error.to_string())?;
             artifact
-                .create(log)
+                .initialize(log)
                 .map_err(|error| format!("{error} for {}", path.display()))?;
             let name = self.register_plugin_artifact(&*artifact)?;
             self.ctx
