@@ -631,7 +631,7 @@ pub fn format_message(
                     ('o', Some(value)) | ('O', Some(value)) => (value.inspect(), true),
                     ('c', _) => (String::new(), true),
                     ('C', Some(value)) => {
-                        let code = LoggerService::code(
+                        let code = LoggerService::color_code(
                             &message.name,
                             if exporter.colors() >= 2 {
                                 2
@@ -640,7 +640,12 @@ pub fn format_message(
                             },
                         );
                         (
-                            LoggerService::color(exporter.colors(), code, &value.inspect(), ""),
+                            LoggerService::render_color(
+                                exporter.colors(),
+                                code,
+                                &value.inspect(),
+                                "",
+                            ),
                             true,
                         )
                     }
@@ -705,16 +710,19 @@ pub const COLOR_256: [u8; 75] = [
 
 impl LoggerService {
     /// Computes the color code for a name (mirrors `Logger.code`).
-    pub fn code(name: &str, level: u8) -> u8 {
+    ///
+    /// `depth` selects the palette: 0 = no color, 1 = 16 colors, 2+ = 256
+    /// colors.
+    pub fn color_code(name: &str, depth: u8) -> u8 {
         let mut hash: i32 = 0;
         for ch in name.chars() {
             hash = ((hash << 3).wrapping_sub(hash))
                 .wrapping_add(ch as i32)
                 .wrapping_add(13);
         }
-        let colors = if level == 0 {
+        let colors = if depth == 0 {
             &[][..]
-        } else if level >= 2 {
+        } else if depth >= 2 {
             &COLOR_256[..]
         } else {
             &COLOR_16[..]
@@ -727,16 +735,16 @@ impl LoggerService {
     }
 
     /// Renders an ANSI-colored value (mirrors `Logger.color`).
-    pub fn color(colors: u8, code: u8, value: &str, decoration: &str) -> String {
-        if colors == 0 {
+    pub fn render_color(depth: u8, color_code: u8, value: &str, decoration: &str) -> String {
+        if depth == 0 {
             return value.to_string();
         }
-        let code_part = if code < 8 {
-            format!("{code}")
+        let code_part = if color_code < 8 {
+            format!("{color_code}")
         } else {
-            format!("8;5;{code}")
+            format!("8;5;{color_code}")
         };
-        let decoration_part = if colors >= 2 { decoration } else { "" };
+        let decoration_part = if depth >= 2 { decoration } else { "" };
         format!("\u{1b}[3{code_part}{decoration_part}m{value}\u{1b}[0m")
     }
 }

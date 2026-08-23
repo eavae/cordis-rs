@@ -377,22 +377,25 @@ async fn formats_non_string_first_argument_as_object() {
 #[tokio::test]
 async fn color_code_and_tables() {
     // `Logger.code("root", level)` uses the TS hash and color tables.
-    assert_eq!(LoggerService::code("root", 0), 0);
-    assert_eq!(LoggerService::code("root", 2), COLOR_256[9]);
-    assert_eq!(LoggerService::code("root", 1), COLOR_16[0]);
-    assert_eq!(LoggerService::code("root", 2), 41);
+    assert_eq!(LoggerService::color_code("root", 0), 0);
+    assert_eq!(LoggerService::color_code("root", 2), COLOR_256[9]);
+    assert_eq!(LoggerService::color_code("root", 1), COLOR_16[0]);
+    assert_eq!(LoggerService::color_code("root", 2), 41);
 }
 
 #[tokio::test]
 async fn color_ansi_rendering() {
-    assert_eq!(LoggerService::color(0, 41, "x", ""), "x");
-    assert_eq!(LoggerService::color(1, 6, "x", ""), "\u{1b}[36mx\u{1b}[0m");
+    assert_eq!(LoggerService::render_color(0, 41, "x", ""), "x");
     assert_eq!(
-        LoggerService::color(2, 41, "x", ""),
+        LoggerService::render_color(1, 6, "x", ""),
+        "\u{1b}[36mx\u{1b}[0m"
+    );
+    assert_eq!(
+        LoggerService::render_color(2, 41, "x", ""),
         "\u{1b}[38;5;41mx\u{1b}[0m"
     );
     assert_eq!(
-        LoggerService::color(3, 41, "x", "b"),
+        LoggerService::render_color(3, 41, "x", "b"),
         "\u{1b}[38;5;41bmx\u{1b}[0m"
     );
 }

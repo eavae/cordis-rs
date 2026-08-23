@@ -117,7 +117,7 @@ impl ConsoleExporter {
 
         if !self.config.show_time.is_empty() {
             indent += self.config.show_time.len();
-            output.push_str(&LoggerService::color(
+            output.push_str(&LoggerService::render_color(
                 self.config.colors,
                 8,
                 &self.config.show_time,
@@ -125,8 +125,8 @@ impl ConsoleExporter {
             ));
         }
 
-        let code = LoggerService::code(&message.name, self.config.colors);
-        let label = LoggerService::color(self.config.colors, code, &message.name, ";1");
+        let code = LoggerService::color_code(&message.name, self.config.colors);
+        let label = LoggerService::render_color(self.config.colors, code, &message.name, ";1");
         let pad_length = self.config.label.as_ref().map_or(0, |l| {
             l.width + label.chars().count() - message.name.chars().count()
         });
@@ -163,7 +163,7 @@ impl ConsoleExporter {
             let diff = message
                 .ts
                 .saturating_sub(self.timestamp.load(Ordering::Relaxed));
-            output.push_str(&LoggerService::color(
+            output.push_str(&LoggerService::render_color(
                 self.config.colors,
                 code,
                 &format!(" +{}", format_duration(diff)),
