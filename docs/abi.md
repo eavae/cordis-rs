@@ -32,6 +32,32 @@ Current version: `PLUGIN_API_VERSION = 5`.
 - v5: the vtable gains two host async services, `sleep` (host timer) and
   `spawn_blocking` (host blocking pool), both `FfiFuture`-based.
 
+### Versioning policy
+
+The current policy is **strict equality**: every ABI change — additive or
+breaking — bumps `PLUGIN_API_VERSION`, and both sides reject mismatches
+(the host at load time, the plugin in `plugin_create`). This is the
+simplest correct choice while the plugin ecosystem is empty. The genuinely
+breaking change so far is v4: `spawn`'s signature changed when the async
+bridge moved to `async-ffi`, so v3 plugins cannot run on v4+ hosts no matter
+how the check is phrased.
+
+The cost of strict equality is that additive changes also reject every older
+plugin. v5 is such a case: `sleep`/`spawn_blocking` only add new entries, and
+a v4 plugin would have been layout-compatible with a v5 host had the fields
+been appended — but v5 inserted them between `spawn` and `provide`, shifting
+every later field. That is why the version check cannot simply be relaxed to
+a range comparison today.
+
+### Layout discipline (since v5)
+
+`HostVtable` field order is part of the ABI contract. New fields **must** be
+appended after `host_version`, and existing fields must never be reordered,
+resized or removed. This keeps plugins compiled against older layouts
+compatible with newer hosts, so a future additive-capability mechanism (for
+example capabilities declared in `plugin_meta`) can load old plugins without
+recompilation. v5 is the first version where this discipline applies.
+
 Plugins are normally written with the declarative `cordis_plugin!` macro from
 `cordis-sdk`, which generates all six entry symbols from metadata, a config
 type and an apply function (see §9). The table above is the protocol those
@@ -45,6 +71,8 @@ plugin uses it for dependency classification.
 `HostVtable` is a `#[repr(C)]` struct passed by the host at `plugin_create`;
 the plugin holds its pointer for the instance's lifetime. All function
 pointers are only invoked on the host thread (single-thread discipline, §6).
+New fields must be appended at the end of the struct (after `host_version`),
+never inserted or reordered (see §1 "Layout discipline").
 
 ```rust
 pub struct HostVtable {

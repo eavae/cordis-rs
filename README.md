@@ -28,7 +28,7 @@ Crate-to-package mapping:
 | `@cordisjs/utils` | 1.0.0 | `cordis-utils` |
 | `create-cordis` | 0.3.0 | `cordis-cli create` (local template) |
 
-Independent of the crate version there is a **plugin ABI version**: `PLUGIN_API_VERSION = 3`. The host checks it for strict equality when loading a `.so` plugin and rejects mismatches. See [docs/abi.md](docs/abi.md) ([中文](docs/abi_cn.md)).
+Independent of the crate version there is a **plugin ABI version**: `PLUGIN_API_VERSION = 5`. The host checks it for strict equality when loading a `.so` plugin and rejects mismatches. See [docs/abi.md](docs/abi.md) ([中文](docs/abi_cn.md)).
 
 ## Quick start
 

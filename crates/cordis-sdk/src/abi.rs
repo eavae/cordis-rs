@@ -101,6 +101,14 @@ pub type HostEmit = unsafe extern "C" fn(*mut PluginHandle, *const c_char, *cons
 pub type HostEffectDisposer = unsafe extern "C" fn(*mut PluginHandle, PluginDisposer);
 
 /// Host callbacks the plugin can use.
+///
+/// # ABI contract
+///
+/// Field order is part of the cross-library ABI. New fields MUST be appended
+/// at the end (after `host_version`); existing fields must never be
+/// reordered, resized or removed. Plugins compiled against older layouts
+/// stay compatible with newer hosts only when this discipline is kept (see
+/// `docs/abi.md` §1 "Layout discipline").
 #[repr(C)]
 pub struct HostVtable {
     /// Logs a message through the host logger.

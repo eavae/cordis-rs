@@ -27,7 +27,7 @@
 | `@cordisjs/utils` | 1.0.0 | `cordis-utils` |
 | `create-cordis` | 0.3.0 | `cordis-cli create`(本地模板) |
 
-另有独立于 crate 版本号的**插件 ABI 版本**:`PLUGIN_API_VERSION = 3`。host 加载 `.so` 插件时按严格相等校验,不匹配即拒绝加载。详见 [docs/abi_cn.md](docs/abi_cn.md)([English](docs/abi.md))。
+另有独立于 crate 版本号的**插件 ABI 版本**:`PLUGIN_API_VERSION = 5`。host 加载 `.so` 插件时按严格相等校验,不匹配即拒绝加载。详见 [docs/abi_cn.md](docs/abi_cn.md)([English](docs/abi.md))。
 
 ## 快速上手
 

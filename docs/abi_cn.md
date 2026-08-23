@@ -28,6 +28,27 @@
 - v5:vtable 新增两个 host 异步服务:`sleep`(host 定时器)与
   `spawn_blocking`(host 阻塞线程池),均为 `FfiFuture` 形态。
 
+### 版本策略
+
+当前策略是**严格相等**:任何 ABI 变更——无论追加还是破坏性——都会递增
+`PLUGIN_API_VERSION`,host 与插件两侧对不匹配一律拒绝(host 在加载时,
+插件在 `plugin_create` 中)。在插件生态为空时这是最简单且正确的选择。
+至今唯一的真正破坏性变更是 v4:`spawn` 的签名随 async 桥迁移到
+`async-ffi` 而改变,所以无论检查怎么写,v3 插件都无法在 v4+ host 上运行。
+
+严格相等的代价是:纯追加的变更也会拒绝全部旧插件。v5 正是如此——
+`sleep`/`spawn_blocking` 只是新增入口,若字段追加在末尾,v4 插件本可与
+v5 host 布局兼容;但 v5 把这两个字段插在了 `spawn` 与 `provide` 之间,
+导致其后所有字段偏移错位。因此今天不能简单把版本检查放宽为区间比较。
+
+### 排布纪律(自 v5 起)
+
+`HostVtable` 的字段顺序属于 ABI 契约。新字段**必须**追加在
+`host_version` 之后,既有字段不得重排、改尺寸或删除。这样按旧布局编译的
+插件仍与新版 host 布局兼容,未来引入增量能力机制(例如在 `plugin_meta`
+中声明 capabilities)时,旧插件无需重新编译即可加载。v5 是这条纪律生效
+的第一个版本。
+
 插件通常用 `cordis-sdk` 的声明式 `cordis_plugin!` 宏编写(见 §9),由宏根据
 元数据、配置类型与 apply 函数生成全部六个入口符号;上表是这些入口所实现的
 协议,手写插件必须逐一匹配。
@@ -38,6 +59,7 @@
 
 `HostVtable` 是 `#[repr(C)]` 结构,host 在 `plugin_create` 时传入,插件在整个生命周期内持有其指针。
 所有函数指针都只在 host 线程上被调用(单线程纪律,见 §6)。
+新字段必须追加在结构末尾(`host_version` 之后),不得插入或重排(见 §1"排布纪律")。
 
 ```rust
 pub struct HostVtable {
