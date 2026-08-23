@@ -71,15 +71,33 @@ async fn timeout_dispose_cancels() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn timeout_future_resolves() {
+async fn sleep_resolves() {
     async {
         let root = Context::new();
-        let future = TimerService::timeout_future(&root, TICK);
+        let future = TimerService::sleep(&root, TICK);
         // Poll the future from a task so its timer registers with the
         // paused clock before the time advances.
         let handle = tokio::task::spawn(future);
         advance_and_run(Duration::from_millis(TICK)).await;
         handle.await.unwrap().unwrap();
+    }
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn sleep_dispose_returns_error() {
+    async {
+        let root = Context::new();
+        let future = TimerService::sleep(&root, TICK * 100);
+        let handle = tokio::task::spawn(future);
+        // Let the future register its timer and effect before disposing.
+        tokio::task::yield_now().await;
+        root.fiber().dispose().await;
+        let result = handle.await.unwrap();
+        assert!(
+            result.is_err(),
+            "sleep must fail when the context is disposed"
+        );
     }
     .await;
 }

@@ -44,14 +44,42 @@ impl TimerService {
         )
     }
 
-    /// A future resolving after `delay` milliseconds (mirrors `timeout(ms)`).
-    pub fn timeout_future(
-        _ctx: &cordis_core::Context,
+    /// A future resolving after `delay` milliseconds (mirrors the JS
+    /// `timeout(ms)` promise).
+    ///
+    /// The future is bound to `ctx`'s fiber: if the fiber unloads before
+    /// the delay elapses, it resolves `Err` immediately (mirrors the JS
+    /// rejection `Context has been disposed`).
+    pub fn sleep(
+        ctx: &cordis_core::Context,
         delay: u64,
     ) -> cordis_core::BoxFuture<'static, Result<(), String>> {
+        let (disposed_tx, disposed_rx) = tokio::sync::oneshot::channel::<()>();
+        let handle = ctx.fiber().effect(
+            move || {
+                Effect::Disposer(Box::new(move || {
+                    let disposed_tx = disposed_tx;
+                    Box::pin(async move {
+                        let _ = disposed_tx.send(());
+                        Ok(())
+                    })
+                }))
+            },
+            "ctx.sleep()",
+        );
+        let mut disposed_rx = disposed_rx;
         Box::pin(async move {
-            tokio::time::sleep(Duration::from_millis(delay)).await;
-            Ok(())
+            let handle = match handle {
+                Ok(handle) => handle,
+                Err(error) => return Err(error.to_string()),
+            };
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(delay)) => {
+                    let _ = handle.dispose().await;
+                    Ok(())
+                }
+                _ = &mut disposed_rx => Err("context has been disposed".to_string()),
+            }
         })
     }
 
