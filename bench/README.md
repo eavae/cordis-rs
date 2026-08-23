@@ -52,11 +52,12 @@ not the whole story:
   the CAS and re-parents the context chain on every move; JS `update()`
   resolves the entry once and splices options. This makes the Rust move
   heavier per op, which the `mixed` workload shows.
-- **Same-entry contention.** Rust re-resolves the path by id, so a move can
-  panic when another worker relocates the entry between the id read and the
-  commit; those panics are caught, counted, and printed as
-  `stale_path_panics`. JS resolves the entry object once and never hits
-  this. The throughput number counts attempted moves on both sides.
+- **Same-entry contention.** Both sides move the entry by its stable short
+  id: the Rust `move_entry`/`remove` resolve by short id (mirroring the JS
+  flat store) and return `Result` instead of panicking when the entry or the
+  target group is gone, so a relocation racing another worker's move is
+  either applied or reported as an error, never a panic. The throughput
+  number counts attempted moves on both sides.
 
 Always build Rust in `--release` mode and run on a quiet machine; use the
 same `workers`/`size`/`rounds` arguments on both sides.

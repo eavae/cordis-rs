@@ -17,7 +17,6 @@
 //!
 //! Usage: `cargo run -p cordis-loader --release --example tree_bench -- [workers] [size] [rounds]`
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -144,11 +143,11 @@ async fn mixed(
             for round in 0..moves {
                 let id = mine[round % creates].id();
                 let group = &groups[(w + round) % groups.len()];
-                tree.move_entry(&id, Some(group));
+                tree.move_entry(&id, Some(group)).expect("move_entry");
             }
             for entry in mine.iter().take(removes) {
                 let id = entry.id();
-                tree.remove(&id);
+                tree.remove(&id).expect("remove");
             }
         }));
     }
@@ -159,19 +158,12 @@ async fn mixed(
     start.elapsed()
 }
 
-/// Returns the elapsed time and the number of moves that panicked because
-/// the entry was relocated (by another worker) between reading its id and
-/// committing the move. The current id-based API re-resolves the path inside
-/// the CAS, so a stale path panics; the JS `update()` resolves the entry
-/// once and operates on the object, so it never does. Both sides are
-/// reported so the contention cost stays comparable.
-async fn same_entry_contention(
-    tree: &Arc<EntryTree>,
-    workers: usize,
-    ops: usize,
-) -> (Duration, usize) {
+/// Measures contention on the per-entry lifecycle lock and the structural
+/// CAS: W workers move one shared entry between groups concurrently, by its
+/// stable short id (so relocations never invalidate the id).
+async fn same_entry_contention(tree: &Arc<EntryTree>, workers: usize, ops: usize) -> Duration {
     let groups = create_groups(tree, 4).await;
-    let victim = tree.create(opts("victim", "noop"), None, 0).await;
+    tree.create(opts("victim", "noop"), None, 0).await;
     settle(tree).await;
     let per_worker = ops / workers;
     let start = Instant::now();
@@ -181,27 +173,19 @@ async fn same_entry_contention(
         let tree = tree.clone();
         let barrier = barrier.clone();
         let groups = groups.clone();
-        let victim = victim.clone();
         handles.push(tokio::task::spawn(async move {
             barrier.wait().await;
-            let mut panics = 0usize;
             for round in 0..per_worker {
-                let id = victim.id();
                 let group = &groups[(w + round) % groups.len()];
-                let result = catch_unwind(AssertUnwindSafe(|| tree.move_entry(&id, Some(group))));
-                if result.is_err() {
-                    panics += 1;
-                }
+                tree.move_entry("victim", Some(group)).expect("move_entry");
             }
-            panics
         }));
     }
-    let mut panics = 0usize;
     for handle in handles {
-        panics += handle.await.expect("worker must not panic");
+        handle.await.expect("worker must not panic");
     }
     settle(tree).await;
-    (start.elapsed(), panics)
+    start.elapsed()
 }
 
 fn median(mut samples: Vec<Duration>) -> Duration {
@@ -223,26 +207,6 @@ fn main() {
     let workers: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(4);
     let size: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1_000);
     let rounds: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(5);
-
-    // The contention workload deliberately races id reads against concurrent
-    // relocations; the resulting "cannot resolve entry" panics are caught and
-    // counted (see `same_entry_contention`), so keep them out of the report.
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let message = info
-            .payload()
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| {
-                info.payload()
-                    .downcast_ref::<String>()
-                    .map(|message| message.as_str())
-            })
-            .unwrap_or("");
-        if !message.contains("cannot resolve entry") {
-            default_hook(info);
-        }
-    }));
 
     let runtime = Builder::new_multi_thread()
         .worker_threads(workers)
@@ -318,16 +282,11 @@ fn main() {
         );
 
         let mut contention = Vec::new();
-        let mut contention_panics = Vec::new();
         for _ in 0..rounds {
             let (tree, applied) = new_tree();
-            let (elapsed, panics) = same_entry_contention(&tree, workers, size).await;
-            contention.push(elapsed);
-            contention_panics.push(panics);
+            contention.push(same_entry_contention(&tree, workers, size).await);
             assert_eq!(applied.load(Ordering::SeqCst), 1);
         }
-        let panics = contention_panics.iter().copied().max().unwrap_or(0);
         report("same_entry_contention", size, contention);
-        println!("same_entry_contention_stale_path_panics={panics}");
     });
 }

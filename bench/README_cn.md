@@ -45,10 +45,10 @@ JS 仓库默认取 `$HOME/codespace/cordis`，可用 `JS_CORDIS_ROOT` 覆盖。
 - **move。** Rust `move_entry` 在 CAS 内按完整路径重新解析，并且每次移动
   都重建 context 链；JS `update()` 解析一次 entry 对象后直接改。Rust 单
   次 move 更重，`mixed` 负载会体现这一点。
-- **同 entry 争抢。** Rust 按 id 重新解析路径，若其他 worker 在“读取 id →
-  提交”之间把 entry 移走，本次 move 会 panic；这些 panic 会被捕获、计数
-  并输出为 `stale_path_panics`。JS 只解析一次对象引用，不会遇到。两侧的
-  吞吐数字都按“尝试次数”统计。
+- **同 entry 争抢。** 两侧都用稳定的短 id 移动 entry：Rust 的
+  `move_entry`/`remove` 按短 id 解析（对齐 JS flat store），entry 或目标
+  group 不存在时返回 `Result` 而非 panic——与其他 worker 的移动竞争的
+  迁移要么成功、要么报错，绝不会 panic。两侧吞吐数字都按“尝试次数”统计。
 
 记得 Rust 用 `--release`，在安静的机器上跑，两侧使用相同的
 `workers` / `size` / `rounds` 参数。

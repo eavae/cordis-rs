@@ -149,6 +149,44 @@ impl TreeState {
         Err(format!("cannot resolve entry {id}"))
     }
 
+    /// Resolves an entry by its full path, falling back to its stable short
+    /// id (mirrors the TS flat store, where `tree.store[id]` resolves an
+    /// entry no matter where it currently lives). Returns the entry and its
+    /// root-first containing chain.
+    pub(crate) fn resolve_any(
+        &self,
+        id: &str,
+    ) -> Result<(Arc<Entry>, Vec<Arc<EntryGroup>>), String> {
+        if let Ok(found) = self.resolve_chain(id) {
+            return Ok(found);
+        }
+        let entry = self
+            .find_by_short_id(id)
+            .ok_or_else(|| format!("cannot resolve entry {id}"))?;
+        let chain = self
+            .chain_by_key(entry.key)
+            .ok_or_else(|| format!("cannot resolve entry {id}"))?;
+        Ok((entry, chain))
+    }
+
+    /// Finds the entry whose stable short id matches `id` anywhere in the
+    /// tree.
+    fn find_by_short_id(&self, id: &str) -> Option<Arc<Entry>> {
+        let mut entries = Vec::new();
+        collect_entries(&self.root, &mut entries);
+        entries
+            .into_iter()
+            .find(|entry| entry.options.lock().id == id)
+    }
+
+    /// The root-first chain of groups containing the entry identified by
+    /// `key`. The key is the entry's stable identity, so the lookup works
+    /// across relocations (a path-based lookup would go stale).
+    pub(crate) fn chain_by_key(&self, key: u64) -> Option<Vec<Arc<EntryGroup>>> {
+        let group = self.parent_of.get(&key).cloned()?;
+        chain_to_group(self, &group)
+    }
+
     /// Resolves a group, returning the root-first chain to it (`None`
     /// resolves the root group).
     pub(crate) fn resolve_group_chain(
@@ -313,6 +351,16 @@ impl EntryTree {
         state.resolve_chain(id).map(|(entry, _)| entry)
     }
 
+    /// Resolves an entry by its full path, falling back to its stable short
+    /// id (mirrors the TS flat store: `tree.store[id]` resolves an entry no
+    /// matter where it currently lives).
+    pub fn resolve_any(&self, id: &str) -> Result<Arc<Entry>, String> {
+        self.state
+            .load_full()
+            .resolve_any(id)
+            .map(|(entry, _)| entry)
+    }
+
     /// Resolves a group; `None` resolves the root group.
     pub fn resolve_group(&self, id: Option<&str>) -> Result<Arc<EntryGroup>, String> {
         let state = self.state.load_full();
@@ -428,12 +476,23 @@ impl EntryTree {
     }
 
     /// Removes an entry (mirrors `tree.remove`).
-    pub fn remove(self: &Arc<Self>, id: &str) {
-        let entry = self
-            .resolve_path(id)
-            .unwrap_or_else(|error| panic!("{error}"));
+    ///
+    /// `id` may be the entry's full path or its stable short id; returns an
+    /// error (instead of panicking) when the entry cannot be resolved.
+    pub fn remove(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let entry = self.resolve_any(id)?;
+        let missing = std::cell::Cell::new(false);
         self.state.rcu(|old| {
-            let (entry, chain) = old.resolve_chain(id).expect("cannot resolve entry");
+            // Locate the entry through the stable key so a concurrent
+            // relocation cannot invalidate the id mid-commit.
+            let Some(containing) = old.parent_of.get(&entry.key).cloned() else {
+                missing.set(true);
+                return Arc::clone(old);
+            };
+            let Some(chain) = chain_to_group(old, &containing) else {
+                missing.set(true);
+                return Arc::clone(old);
+            };
             let entry_for_change = entry.clone();
             let change = StructuralChange {
                 chain,
@@ -461,11 +520,15 @@ impl EntryTree {
                 parent_of,
             })
         });
+        if missing.get() {
+            return Err(format!("cannot resolve entry {id}"));
+        }
         let fiber = entry.detach_and_clear_fiber();
         if let Some(fiber) = fiber {
             self.spawn_dispose(fiber);
         }
         self.write();
+        Ok(())
     }
 
     /// Disposes a fiber as a counted tree task, so [`EntryTree::await_tree`]
@@ -485,22 +548,30 @@ impl EntryTree {
     /// The entry's context is re-parented against the new group so isolate
     /// and intercept realms follow the move. The fiber is only restarted when
     /// a realm label actually changes; plain moves keep the fiber running
-    /// (mirrors the TS patch-context flow).
-    pub fn move_entry(self: &Arc<Self>, id: &str, parent: Option<&str>) {
-        let entry = self
-            .resolve_path(id)
-            .unwrap_or_else(|error| panic!("{error}"));
+    /// (mirrors the TS patch-context flow). `id` may be the entry's full
+    /// path or its stable short id; returns an error (instead of panicking)
+    /// when the entry or the target group cannot be resolved.
+    pub fn move_entry(self: &Arc<Self>, id: &str, parent: Option<&str>) -> Result<(), String> {
+        let entry = self.resolve_any(id)?;
         // Pre-checks from the current snapshot (same no-op semantics as the
         // original): reject moves into the entry's own subtree (a cycle) and
         // same-group moves.
         {
             let state = self.state.load_full();
-            let (_, source_chain) = state.resolve_chain(id).expect("cannot resolve entry");
+            let source_chain = state
+                .chain_by_key(entry.key)
+                .ok_or_else(|| format!("cannot resolve entry {id}"))?;
             let target_chain = state
                 .resolve_group_chain(parent)
-                .expect("cannot resolve parent group");
-            let source = source_chain.last().expect("source chain").clone();
-            let target = target_chain.last().expect("target chain").clone();
+                .map_err(|error| format!("cannot resolve parent group: {error}"))?;
+            let source = source_chain
+                .last()
+                .ok_or_else(|| format!("cannot resolve entry {id}"))?
+                .clone();
+            let target = target_chain
+                .last()
+                .ok_or_else(|| "cannot resolve parent group".to_string())?
+                .clone();
             let moves_into_own_subtree = target_chain.iter().any(|group| {
                 group
                     .entry
@@ -508,16 +579,28 @@ impl EntryTree {
                     .is_some_and(|owner| Arc::ptr_eq(owner, &entry))
             });
             if moves_into_own_subtree || Arc::ptr_eq(&source, &target) {
-                return;
+                return Ok(());
             }
         }
         // Commit the structural move atomically (CAS on the root).
         let mut applied = false;
+        let missing = std::cell::Cell::new(false);
+        let committed_target = std::cell::RefCell::new(None::<Arc<EntryGroup>>);
         self.state.rcu(|old| {
-            let (entry, source_chain) = old.resolve_chain(id).expect("cannot resolve entry");
-            let target_chain = old
-                .resolve_group_chain(parent)
-                .expect("cannot resolve parent group");
+            let source_chain = match old.chain_by_key(entry.key) {
+                Some(chain) => chain,
+                None => {
+                    missing.set(true);
+                    return Arc::clone(old);
+                }
+            };
+            let target_chain = match old.resolve_group_chain(parent) {
+                Ok(chain) => chain,
+                Err(_) => {
+                    missing.set(true);
+                    return Arc::clone(old);
+                }
+            };
             let source = source_chain.last().expect("source chain").clone();
             let target = target_chain.last().expect("target chain").clone();
             // Defensive: a concurrent same-entry operation may have
@@ -532,6 +615,7 @@ impl EntryTree {
                 return Arc::clone(old);
             }
             applied = true;
+            committed_target.replace(Some(target.clone()));
             let subgroup_of_entry = source
                 .subgroups
                 .iter()
@@ -577,17 +661,18 @@ impl EntryTree {
                 parent_of,
             })
         });
-        if !applied {
-            return;
+        if missing.get() {
+            return Err(format!("cannot resolve entry {id}"));
         }
-        // `rcu` returns the previous value; reload to get the committed
-        // state.
-        let state = self.state.load_full();
-        let target_group = state
-            .resolve_group_chain(parent)
-            .expect("target group")
-            .pop()
-            .expect("target group");
+        if !applied {
+            return Ok(());
+        }
+        // The target group captured from the committed snapshot: re-resolving
+        // the path after the commit could fail if the group was removed
+        // concurrently, which would otherwise panic mid-side-effects.
+        let target_group = committed_target
+            .into_inner()
+            .expect("committed move must carry its target group");
 
         // Same-entry side effects are serialized by the entry's lifecycle
         // lock so concurrent moves of the same entry stay ordered with the
@@ -679,13 +764,15 @@ impl EntryTree {
             self.spawn_dispose(fiber);
         }
         self.write();
+        Ok(())
     }
 
     /// Updates an entry's options (mirrors `tree.update`).
-    pub fn update_entry(&self, id: &str, options: PartialEntryOptions) {
-        let entry = self
-            .resolve_path(id)
-            .unwrap_or_else(|error| panic!("{error}"));
+    ///
+    /// `id` may be the entry's full path or its stable short id; returns an
+    /// error (instead of panicking) when the entry cannot be resolved.
+    pub fn update_entry(&self, id: &str, options: PartialEntryOptions) -> Result<(), String> {
+        let entry = self.resolve_any(id)?;
         entry.update(options, false, false);
         if entry.fiber.lock().is_none()
             && !entry.disabled()
@@ -693,6 +780,7 @@ impl EntryTree {
         {
             entry.tree.schedule_init(&entry);
         }
+        Ok(())
     }
 
     /// Awaits all pending entry tasks (mirrors `tree.await`).

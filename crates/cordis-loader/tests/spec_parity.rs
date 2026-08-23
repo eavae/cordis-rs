@@ -140,25 +140,28 @@ async fn group_transfer_between_groups() {
         assert_eq!(tree.entries().len(), 4);
 
         // enabled -> enabled: no restart.
-        tree.move_entry(&id.id(), Some(&alpha.id()));
+        tree.move_entry(&id.id(), Some(&alpha.id()))
+            .expect("move_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert_eq!(disposed.load(Ordering::SeqCst), 0);
 
         // enabled -> disabled: unload.
-        tree.move_entry(&id.id(), Some(&beta.id()));
+        tree.move_entry(&id.id(), Some(&beta.id()))
+            .expect("move_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert_eq!(disposed.load(Ordering::SeqCst), 1);
 
         // disabled -> disabled: no change.
-        tree.move_entry(&id.id(), Some(&gamma.id()));
+        tree.move_entry(&id.id(), Some(&gamma.id()))
+            .expect("move_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert_eq!(disposed.load(Ordering::SeqCst), 1);
 
         // disabled -> enabled: re-apply.
-        tree.move_entry(&id.id(), None);
+        tree.move_entry(&id.id(), None).expect("move_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 2);
         assert_eq!(disposed.load(Ordering::SeqCst), 1);
@@ -362,7 +365,8 @@ async fn isolate_provider_irrelevant_add_remove() {
                 isolate: Some(isolate_map(&[("bar", IsolateValue::Flag(true))])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(disposed.load(Ordering::SeqCst), 1);
 
@@ -376,7 +380,8 @@ async fn isolate_provider_irrelevant_add_remove() {
                 ])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(disposed.load(Ordering::SeqCst), 1);
 
@@ -387,7 +392,8 @@ async fn isolate_provider_irrelevant_add_remove() {
                 isolate: Some(isolate_map(&[("qux", IsolateValue::Flag(true))])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 2);
         assert_eq!(disposed.load(Ordering::SeqCst), 1);
@@ -399,7 +405,8 @@ async fn isolate_provider_irrelevant_add_remove() {
                 isolate: Some(HashMap::new()),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 2);
         assert_eq!(disposed.load(Ordering::SeqCst), 1);
@@ -502,7 +509,8 @@ async fn isolate_realm_local_and_update_no_change() {
                 isolate: Some(isolate_map(&[("bar", IsolateValue::Flag(true))])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 2);
         assert_eq!(disposed.load(Ordering::SeqCst), 0);
@@ -578,7 +586,8 @@ async fn isolate_change_provider_restarts_dependents() {
                 isolate: Some(isolate_map(&[("bar", IsolateValue::Label("beta".into()))])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 2, "dependent must restart");
         assert_eq!(disposed.load(Ordering::SeqCst), 1);
@@ -665,7 +674,8 @@ async fn isolate_change_injector_switches_dependents() {
                 isolate: Some(isolate_map(&[("bar", IsolateValue::Label("beta".into()))])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         wait_until(|| applied.load(Ordering::SeqCst) == 2 && disposed.load(Ordering::SeqCst) == 1)
             .await;
@@ -772,7 +782,8 @@ async fn isolate_nested_realms_no_change() {
                 )])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         tree.update_entry(
             &outer.id(),
@@ -780,7 +791,8 @@ async fn isolate_nested_realms_no_change() {
                 isolate: Some(HashMap::new()),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 2);
         assert_eq!(disposed.load(Ordering::SeqCst), 0);
@@ -822,25 +834,27 @@ async fn isolate_transfer_between_realms() {
         assert_eq!(disposed.load(Ordering::SeqCst), 0);
 
         // Transfer injector into the isolated group: bar disappears.
-        tree.move_entry(&injector.id(), Some(&group.id()));
+        tree.move_entry(&injector.id(), Some(&group.id()))
+            .expect("move_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert_eq!(disposed.load(Ordering::SeqCst), 1);
 
         // Transfer provider into the group: bar is visible again.
-        tree.move_entry(&provider.id(), Some(&group.id()));
+        tree.move_entry(&provider.id(), Some(&group.id()))
+            .expect("move_entry");
         wait_until(|| applied.load(Ordering::SeqCst) == 2).await;
         assert_eq!(disposed.load(Ordering::SeqCst), 1);
 
         // Transfer injector out: bar (now inside the group) is invisible
         // from the root realm.
-        tree.move_entry(&injector.id(), None);
+        tree.move_entry(&injector.id(), None).expect("move_entry");
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 2);
         assert_eq!(disposed.load(Ordering::SeqCst), 2);
 
         // Transfer provider out: bar returns to the root realm.
-        tree.move_entry(&provider.id(), None);
+        tree.move_entry(&provider.id(), None).expect("move_entry");
         wait_until(|| applied.load(Ordering::SeqCst) == 3).await;
         assert_eq!(disposed.load(Ordering::SeqCst), 2);
     }

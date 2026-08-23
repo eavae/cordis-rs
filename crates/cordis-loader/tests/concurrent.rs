@@ -20,7 +20,6 @@
 //! JS `tree.await()` provides.
 
 use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -144,7 +143,7 @@ async fn baseline_parallel_create_and_move() {
             // handle's *current* id must be resolved fresh every round.
             let id = mine[round % mine.len()].id();
             let group = &groups[round % groups.len()];
-            tree.move_entry(&id, Some(group));
+            tree.move_entry(&id, Some(group)).expect("move_entry");
         }
         tree.await_tree().await;
 
@@ -197,7 +196,7 @@ async fn parallel_create_and_move_across_workers() {
             for round in 0..MOVES {
                 let id = mine[round % PER_WORKER].id();
                 let group = &groups[(w + round) % groups.len()];
-                tree.move_entry(&id, Some(group));
+                tree.move_entry(&id, Some(group)).expect("move_entry");
             }
         }));
     }
@@ -240,13 +239,27 @@ async fn baseline_move_then_remove_same_entry() {
         for round in 0..12 {
             let group = &groups[round % groups.len()];
             let id = victim.id();
-            tree.move_entry(&id, Some(group));
+            tree.move_entry(&id, Some(group)).expect("move_entry");
         }
         tree.await_tree().await;
         assert_eq!(disposed.load(Ordering::SeqCst), 0);
 
+        // A stale full path (captured before a later relocation) fails with
+        // an error instead of panicking; the stable short id keeps
+        // resolving no matter where the entry currently lives.
+        let stale_path = format!("{}:victim", groups[0]);
+        tree.move_entry("victim", Some(&groups[0]))
+            .expect("move_entry");
+        tree.move_entry("victim", None).expect("move_entry");
+        assert!(
+            tree.move_entry(&stale_path, Some(&groups[1])).is_err(),
+            "a stale full path must fail to resolve"
+        );
+        assert!(tree.resolve_any("victim").is_ok(), "short id must resolve");
+        tree.await_tree().await;
+
         let id = victim.id();
-        tree.remove(&id);
+        tree.remove(&id).expect("remove");
         tree.await_tree().await;
         assert!(tree.resolve(&victim.id()).is_none());
         assert!(victim.fiber.lock().is_none());
@@ -258,13 +271,12 @@ async fn baseline_move_then_remove_same_entry() {
     .await;
 }
 
-/// Stress: W workers move the same entry between groups while one worker
-/// also removes it mid-flight. Moves issued after the removal panic in the
-/// current API (the Rust equivalent of the JS `update()` throwing on a
-/// missing entry), and moves racing concurrent relocations can read a stale
-/// path id; `catch_unwind` confines those expected errors so the assertion
-/// can focus on what matters: the tree is never corrupted, the fiber is
-/// disposed at most once, and no removed entry keeps a fiber.
+/// Stress: W workers move the same entry between groups (by its stable short
+/// id, so relocations never invalidate it) while one worker also removes it
+/// mid-flight. Moves issued after the removal fail with a resolve error (the
+/// Rust equivalent of the JS `update()` throwing on a missing entry); the
+/// tree is never corrupted, the fiber is disposed at most once, and no
+/// removed entry keeps a fiber.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn same_entry_move_remove_interleaving() {
     const WORKERS: usize = 4;
@@ -286,65 +298,44 @@ async fn same_entry_move_remove_interleaving() {
         let tree = tree.clone();
         let barrier = barrier.clone();
         let groups = groups.clone();
-        let victim = victim.clone();
         handles.push(tokio::task::spawn(async move {
             barrier.wait().await;
-            let mut move_panics = 0usize;
+            let mut move_errors = 0usize;
             for round in 0..MOVES_PER_WORKER {
                 let group = &groups[(w + round) % groups.len()];
-                let id = victim.id();
-                let result = catch_unwind(AssertUnwindSafe(|| tree.move_entry(&id, Some(group))));
-                if let Err(payload) = result {
-                    let message = payload
-                        .downcast_ref::<&str>()
-                        .map(|s| s.to_string())
-                        .or_else(|| payload.downcast_ref::<String>().cloned())
-                        .unwrap_or_default();
-                    assert!(
-                        message.contains("cannot resolve entry"),
-                        "unexpected panic: {message}"
-                    );
-                    move_panics += 1;
-                }
-            }
-            if w == WORKERS - 1 {
-                // The remover can read a stale path while other workers are
-                // still relocating the victim; like the moves above, that is
-                // an expected resolve error. Retry with a fresh id until the
-                // victim is gone (nothing else removes it).
-                for _ in 0..200 {
-                    let id = victim.id();
-                    let result = catch_unwind(AssertUnwindSafe(|| tree.remove(&id)));
-                    match result {
-                        Ok(()) => break,
-                        Err(payload) => {
-                            let message = payload
-                                .downcast_ref::<&str>()
-                                .map(|s| s.to_string())
-                                .or_else(|| payload.downcast_ref::<String>().cloned())
-                                .unwrap_or_default();
-                            assert!(
-                                message.contains("cannot resolve entry"),
-                                "unexpected panic: {message}"
-                            );
-                            tokio::task::yield_now().await;
-                        }
+                match tree.move_entry("victim", Some(group)) {
+                    Ok(()) => {}
+                    Err(error) => {
+                        assert!(
+                            error.contains("cannot resolve entry"),
+                            "unexpected error: {error}"
+                        );
+                        move_errors += 1;
                     }
                 }
             }
-            move_panics
+            if w == WORKERS - 1 {
+                // Remove early so the other workers' remaining moves
+                // deterministically land after the removal.
+                for _ in 0..4 {
+                    let group = &groups[(w + 1) % groups.len()];
+                    tree.move_entry("victim", Some(group)).expect("move_entry");
+                }
+                tree.remove("victim").expect("remove");
+            }
+            move_errors
         }));
     }
-    let mut move_panics = 0usize;
+    let mut move_errors = 0usize;
     for handle in handles {
-        move_panics += handle.await.expect("worker task must not panic");
+        move_errors += handle.await.expect("worker task must not panic");
     }
     tokio::time::timeout(Duration::from_secs(30), tree.await_tree())
         .await
         .expect("tree must settle");
 
     assert!(
-        move_panics > 0,
+        move_errors > 0,
         "the move-after-remove race must actually occur"
     );
     assert!(
@@ -385,7 +376,7 @@ async fn baseline_remove_vs_settle_and_deferred_init() {
             let id = format!("c{round}");
             let entry = tree.create(opts(&id, "slow", false), None, 0).await;
             // The fiber is registered but still settling (apply yields).
-            tree.remove(&id);
+            tree.remove(&id).expect("remove");
             tokio::time::timeout(Duration::from_secs(5), tree.await_tree())
                 .await
                 .expect("tree must settle");
@@ -406,8 +397,9 @@ async fn baseline_remove_vs_settle_and_deferred_init() {
                     disabled: Some(false),
                     ..PartialEntryOptions::default()
                 },
-            );
-            tree.remove(&id);
+            )
+            .expect("update_entry");
+            tree.remove(&id).expect("remove");
             tokio::time::timeout(Duration::from_secs(5), tree.await_tree())
                 .await
                 .expect("tree must settle after deferred init vs remove");
@@ -443,7 +435,7 @@ async fn remove_vs_settle_and_deferred_init_across_workers() {
     for round in 0..ROUNDS {
         let id = format!("c{round}");
         let entry = tree.create(opts(&id, "slow", false), None, 0).await;
-        tree.remove(&id);
+        tree.remove(&id).expect("remove");
         tokio::time::timeout(Duration::from_secs(5), tree.await_tree())
             .await
             .expect("tree must settle");
@@ -462,8 +454,9 @@ async fn remove_vs_settle_and_deferred_init_across_workers() {
                 disabled: Some(false),
                 ..PartialEntryOptions::default()
             },
-        );
-        tree.remove(&id);
+        )
+        .expect("update_entry");
+        tree.remove(&id).expect("remove");
         tokio::time::timeout(Duration::from_secs(5), tree.await_tree())
             .await
             .expect("tree must settle after deferred init vs remove");

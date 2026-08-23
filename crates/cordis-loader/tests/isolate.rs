@@ -99,7 +99,8 @@ async fn injector_isolate_relevant_and_irrelevant() {
                 isolate: Some(isolate_map(&[("bar", IsolateValue::Flag(true))])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
 
         assert_eq!(foo_count.load(Ordering::SeqCst), 1);
@@ -115,7 +116,8 @@ async fn injector_isolate_relevant_and_irrelevant() {
                 ])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(foo_count.load(Ordering::SeqCst), 1);
         assert_eq!(dispose_count.load(Ordering::SeqCst), 1);
@@ -127,7 +129,8 @@ async fn injector_isolate_relevant_and_irrelevant() {
                 isolate: Some(isolate_map(&[("qux", IsolateValue::Flag(true))])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(foo_count.load(Ordering::SeqCst), 2);
         assert_eq!(dispose_count.load(Ordering::SeqCst), 1);
@@ -139,7 +142,8 @@ async fn injector_isolate_relevant_and_irrelevant() {
                 isolate: Some(HashMap::new()),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(foo_count.load(Ordering::SeqCst), 2);
         assert_eq!(dispose_count.load(Ordering::SeqCst), 1);
@@ -168,7 +172,8 @@ async fn provider_isolate_relevant() {
                 isolate: Some(isolate_map(&[("bar", IsolateValue::Flag(true))])),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(foo_count.load(Ordering::SeqCst), 1);
         assert_eq!(dispose_count.load(Ordering::SeqCst), 1);
@@ -180,7 +185,8 @@ async fn provider_isolate_relevant() {
                 isolate: Some(HashMap::new()),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(foo_count.load(Ordering::SeqCst), 2);
         assert_eq!(dispose_count.load(Ordering::SeqCst), 1);

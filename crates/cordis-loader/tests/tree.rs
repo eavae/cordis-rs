@@ -40,7 +40,7 @@ async fn create_remove_and_write() {
         assert_eq!(writes.load(Ordering::SeqCst), 1);
         assert_eq!(tree.entries().len(), 1);
 
-        tree.remove(&entry.id());
+        tree.remove(&entry.id()).expect("remove");
         tree.await_tree().await;
         assert_eq!(writes.load(Ordering::SeqCst), 2);
         assert_eq!(tree.entries().len(), 0);

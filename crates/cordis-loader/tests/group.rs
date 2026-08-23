@@ -85,7 +85,8 @@ async fn group_initialize_and_disable_chain() {
                 disabled: Some(true),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(foo_count.load(Ordering::SeqCst), 2);
         assert_eq!(dispose_count.load(Ordering::SeqCst), 1);
@@ -99,7 +100,8 @@ async fn group_initialize_and_disable_chain() {
                 disabled: Some(true),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(foo_count.load(Ordering::SeqCst), 2);
         eprintln!(
@@ -120,7 +122,8 @@ async fn group_initialize_and_disable_chain() {
                 disabled: Some(false),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         assert_eq!(foo_count.load(Ordering::SeqCst), 2);
 
@@ -131,7 +134,8 @@ async fn group_initialize_and_disable_chain() {
                 disabled: Some(false),
                 ..Default::default()
             },
-        );
+        )
+        .expect("update_entry");
         tree.await_tree().await;
         // The outer re-read reconciles against its own config: the
         // dynamically-added inner group is dropped (mirrors TS
