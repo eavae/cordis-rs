@@ -98,23 +98,32 @@ impl std::fmt::Debug for EntryGroup {
 pub struct TreeState {
     /// The root group of the tree.
     pub root: Arc<EntryGroup>,
-    /// Entry key → containing group node. This is the tree's reverse index,
-    /// used by ancestor walks and subgroup lookups; it is maintained
-    /// together with the root in every commit.
-    pub parent_of: im::HashMap<u64, Arc<EntryGroup>>,
+    /// Entry key → containing group's owner entry key (`0` for the root
+    /// group). This is the tree's reverse index, used by ancestor walks and
+    /// subgroup lookups; it is maintained together with the root in every
+    /// commit. Group identity is stable across rebuilds, so rebuilding a
+    /// group node never rewrites this map: only [`TreeState::groups`] is
+    /// refreshed.
+    pub parent_of: im::HashMap<u64, u64>,
+    /// Owner entry key (`0` for the root group) → current group node. Every
+    /// rebuilt group re-registers its node here; `parent_of` values stay
+    /// untouched because they address groups by identity, not by node.
+    pub groups: im::HashMap<u64, Arc<EntryGroup>>,
 }
 
 impl TreeState {
     /// Creates the initial state with an empty root group.
     fn root(ctx: Context) -> Self {
+        let root = Arc::new(EntryGroup {
+            ctx,
+            entry: None,
+            entries: Arc::new(Vec::new()),
+            subgroups: Arc::new(Vec::new()),
+        });
         Self {
-            root: Arc::new(EntryGroup {
-                ctx,
-                entry: None,
-                entries: Arc::new(Vec::new()),
-                subgroups: Arc::new(Vec::new()),
-            }),
+            root: root.clone(),
             parent_of: im::HashMap::new(),
+            groups: im::HashMap::unit(0, root),
         }
     }
 
@@ -183,7 +192,8 @@ impl TreeState {
     /// `key`. The key is the entry's stable identity, so the lookup works
     /// across relocations (a path-based lookup would go stale).
     pub(crate) fn chain_by_key(&self, key: u64) -> Option<Vec<Arc<EntryGroup>>> {
-        let group = self.parent_of.get(&key).cloned()?;
+        let owner = self.parent_of.get(&key)?;
+        let group = self.groups.get(owner)?.clone();
         chain_to_group(self, &group)
     }
 
@@ -314,6 +324,15 @@ impl EntryTree {
 
     /// The number of pending init tasks.
     pub fn get_tasks(&self) -> usize {
+        // Fast path: the counter already reports pending tasks, so there is
+        // no need to walk the whole tree. The walk only matters when the
+        // counter is zero, to catch inertia-active fibers whose init task
+        // has already finished (a value above zero is conservative but
+        // correct for every caller, which only checks `== 0`).
+        let tasks = self.tasks.load(Ordering::Relaxed);
+        if tasks > 0 {
+            return tasks;
+        }
         let pending = self
             .entries()
             .iter()
@@ -326,7 +345,7 @@ impl EntryTree {
                         .is_some_and(|fiber| fiber.inertia_active())
             })
             .count();
-        self.tasks.load(Ordering::Relaxed).max(pending)
+        tasks.max(pending)
     }
 
     /// All entries in the tree (depth-first).
@@ -425,10 +444,13 @@ impl EntryTree {
                     }),
                 };
                 let mut parent_of = old.parent_of.clone();
-                let new_root = rebuild_tree(&old.root, &[change], &mut parent_of);
+                parent_of.insert(entry.key, group_owner_key(&group));
+                let mut groups = old.groups.clone();
+                let new_root = rebuild_tree(&old.root, &[change], &mut groups);
                 Arc::new(TreeState {
                     root: new_root,
                     parent_of,
+                    groups,
                 })
             });
             entry
@@ -483,7 +505,11 @@ impl EntryTree {
         self.state.rcu(|old| {
             // Locate the entry through the stable key so a concurrent
             // relocation cannot invalidate the id mid-commit.
-            let Some(containing) = old.parent_of.get(&entry.key).cloned() else {
+            let Some(containing_owner) = old.parent_of.get(&entry.key).copied() else {
+                missing.set(true);
+                return Arc::clone(old);
+            };
+            let Some(containing) = old.groups.get(&containing_owner).cloned() else {
                 missing.set(true);
                 return Arc::clone(old);
             };
@@ -518,10 +544,17 @@ impl EntryTree {
             };
             let mut parent_of = old.parent_of.clone();
             parent_of.remove(&entry.key);
-            let new_root = rebuild_tree(&old.root, &[change], &mut parent_of);
+            // Drop the removed entry's group node as well (if it owns a
+            // subgroup). Subtree entries keep their `parent_of` entries,
+            // which now fail to resolve, mirroring the pre-refactor
+            // behavior.
+            let mut groups = old.groups.clone();
+            groups.remove(&entry.key);
+            let new_root = rebuild_tree(&old.root, &[change], &mut groups);
             Arc::new(TreeState {
                 root: new_root,
                 parent_of,
+                groups,
             })
         });
         if missing.get() {
@@ -664,10 +697,13 @@ impl EntryTree {
                 }),
             };
             let mut parent_of = old.parent_of.clone();
-            let new_root = rebuild_tree(&old.root, &[source_change, target_change], &mut parent_of);
+            parent_of.insert(entry.key, group_owner_key(&target));
+            let mut groups = old.groups.clone();
+            let new_root = rebuild_tree(&old.root, &[source_change, target_change], &mut groups);
             Arc::new(TreeState {
                 root: new_root,
                 parent_of,
+                groups,
             })
         });
         if missing.get() {
@@ -859,9 +895,14 @@ impl EntryTree {
     /// existing subgroup. Commits the new structure atomically.
     pub fn attach_subgroup(self: &Arc<Self>, entry: &Arc<Entry>) -> Arc<EntryGroup> {
         self.state.rcu(|old| {
-            let containing = old
+            let containing_owner = old
                 .parent_of
                 .get(&entry.key)
+                .copied()
+                .expect("cannot attach subgroup: entry is not in the tree");
+            let containing = old
+                .groups
+                .get(&containing_owner)
                 .cloned()
                 .expect("cannot attach subgroup: entry is not in the tree");
             if containing
@@ -888,17 +929,26 @@ impl EntryTree {
                     rebuild_group(node, node.entries.clone(), Arc::new(subgroups))
                 }),
             };
-            let mut parent_of = old.parent_of.clone();
-            let new_root = rebuild_tree(&old.root, &[change], &mut parent_of);
+            let parent_of = old.parent_of.clone();
+            let mut groups = old.groups.clone();
+            // Register the new subgroup node under the owning entry's key so
+            // chain resolution and `subgroup_of` can reach it.
+            groups.insert(entry.key, subgroup.clone());
+            let new_root = rebuild_tree(&old.root, &[change], &mut groups);
             Arc::new(TreeState {
                 root: new_root,
                 parent_of,
+                groups,
             })
         });
         // `rcu` returns the previous value; reload to get the committed
         // state.
         let state = self.state.load_full();
-        let containing = state.parent_of.get(&entry.key).expect("containing group");
+        let containing_owner = state.parent_of.get(&entry.key).expect("containing group");
+        let containing = state
+            .groups
+            .get(containing_owner)
+            .expect("containing group");
         containing
             .subgroups
             .iter()
@@ -921,7 +971,8 @@ impl EntryTree {
     /// The subgroup attached under `entry` in the current tree, if any.
     pub(crate) fn subgroup_of(&self, entry: &Arc<Entry>) -> Option<Arc<EntryGroup>> {
         let state = self.state.load_full();
-        let group = state.parent_of.get(&entry.key)?;
+        let owner = state.parent_of.get(&entry.key)?;
+        let group = state.groups.get(owner)?;
         group
             .subgroups
             .iter()
@@ -945,26 +996,35 @@ pub(crate) fn rebuild_group(
     })
 }
 
-/// Points `parent_of` at `node` for every entry directly under it.
-fn index_node(node: &Arc<EntryGroup>, parent_of: &mut im::HashMap<u64, Arc<EntryGroup>>) {
-    for entry in node.entries.iter() {
-        parent_of.insert(entry.key, node.clone());
-    }
+/// The identity key of `group` (`0` for the root group). Group identity is
+/// stable across rebuilds, which is what lets `parent_of` values survive
+/// without being rewritten.
+pub(crate) fn group_owner_key(group: &EntryGroup) -> u64 {
+    group.entry.as_ref().map_or(0, |entry| entry.key)
+}
+
+/// Points `groups` at `node`, a freshly rebuilt group node. Only the node's
+/// own entry is touched: the entries under it address this group by its
+/// stable identity, so their `parent_of` entries are still valid.
+fn register_group(node: &Arc<EntryGroup>, groups: &mut im::HashMap<u64, Arc<EntryGroup>>) {
+    groups.insert(group_owner_key(node), node.clone());
 }
 
 /// Rebuilds the tree so that each `(chain, replacement)` pair replaces the
 /// group at the end of its chain, sharing every node outside the affected
-/// paths. `parent_of` is maintained for every rebuilt node.
+/// paths. Every rebuilt node is re-registered in `groups`; `parent_of` is
+/// updated explicitly by the caller for the entries it creates, moves or
+/// removes.
 pub(crate) fn rebuild_tree(
     node: &Arc<EntryGroup>,
     changes: &[StructuralChange],
-    parent_of: &mut im::HashMap<u64, Arc<EntryGroup>>,
+    groups: &mut im::HashMap<u64, Arc<EntryGroup>>,
 ) -> Arc<EntryGroup> {
     let refs: Vec<GroupChangeRef<'_>> = changes
         .iter()
         .map(|change| (change.chain.clone(), change.apply.as_ref()))
         .collect();
-    rebuild_tree_refs(node, &refs, parent_of)
+    rebuild_tree_refs(node, &refs, groups)
 }
 
 /// The workhorse behind [`rebuild_tree`]: applies `changes` (root-first
@@ -974,7 +1034,7 @@ pub(crate) fn rebuild_tree(
 fn rebuild_tree_refs(
     node: &Arc<EntryGroup>,
     changes: &[GroupChangeRef<'_>],
-    parent_of: &mut im::HashMap<u64, Arc<EntryGroup>>,
+    groups: &mut im::HashMap<u64, Arc<EntryGroup>>,
 ) -> Arc<EntryGroup> {
     let here: Vec<_> = changes
         .iter()
@@ -1002,7 +1062,7 @@ fn rebuild_tree_refs(
             .filter(|(candidate, _)| candidate.len() > 1 && Arc::ptr_eq(&candidate[1], child))
             .map(|(candidate, apply)| (candidate[1..].to_vec(), *apply))
             .collect();
-        let rebuilt = rebuild_tree_refs(child, &tail, parent_of);
+        let rebuilt = rebuild_tree_refs(child, &tail, groups);
         if !Arc::ptr_eq(&rebuilt, child) {
             let mut pairs = subgroups.as_ref().clone();
             for (_, subgroup) in pairs.iter_mut() {
@@ -1027,7 +1087,7 @@ fn rebuild_tree_refs(
         }
     }
     if !Arc::ptr_eq(&current, node) {
-        index_node(&current, parent_of);
+        register_group(&current, groups);
     }
     current
 }
@@ -1051,7 +1111,8 @@ type GroupChangeRef<'a> = (
 );
 
 /// The root-first chain of groups leading to `group` within `state`, walking
-/// up through the `parent_of` index.
+/// up through the `parent_of` (group identity) and `groups` (current node)
+/// indexes.
 fn chain_to_group(state: &TreeState, group: &Arc<EntryGroup>) -> Option<Vec<Arc<EntryGroup>>> {
     let mut chain = vec![group.clone()];
     let mut current = group.clone();
@@ -1059,7 +1120,8 @@ fn chain_to_group(state: &TreeState, group: &Arc<EntryGroup>) -> Option<Vec<Arc<
         match &current.entry {
             None => break,
             Some(owner) => {
-                let parent = state.parent_of.get(&owner.key)?.clone();
+                let parent_owner = state.parent_of.get(&owner.key)?;
+                let parent = state.groups.get(parent_owner)?.clone();
                 chain.push(parent.clone());
                 current = parent;
             }
@@ -1078,7 +1140,8 @@ pub(crate) fn current_group_chain(
     match &group.entry {
         None => Some((state.root.clone(), vec![state.root.clone()])),
         Some(owner) => {
-            let containing = state.parent_of.get(&owner.key)?;
+            let containing_owner = state.parent_of.get(&owner.key)?;
+            let containing = state.groups.get(containing_owner)?.clone();
             let subgroup = containing
                 .subgroups
                 .iter()
@@ -1279,7 +1342,8 @@ impl Entry {
 
     fn ancestor_entry(&self) -> Option<Arc<Self>> {
         let state = self.tree.state.load_full();
-        let group = state.parent_of.get(&self.key)?;
+        let owner = state.parent_of.get(&self.key)?;
+        let group = state.groups.get(owner)?;
         group.entry.clone()
     }
 

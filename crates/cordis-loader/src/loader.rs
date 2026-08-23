@@ -13,7 +13,7 @@ use cordis_core::{
 use crate::context_bridge::PluginHandlePtr;
 use crate::entry::{
     Entry, EntryGroup, EntryOptions, EntryTree, PartialEntryOptions, StructuralChange, TreeState,
-    current_group_chain, rebuild_group, rebuild_tree,
+    current_group_chain, group_owner_key, rebuild_group, rebuild_tree,
 };
 use crate::evaluator::EvalEnv;
 use crate::so::SoPlugin;
@@ -397,10 +397,16 @@ impl Loader {
                     }),
                 };
                 let mut parent_of = old.parent_of.clone();
+                let mut groups = old.groups.clone();
                 for entry in &local_removed {
                     parent_of.remove(&entry.key);
+                    // Drop the removed entry's group node too (if any).
+                    groups.remove(&entry.key);
                 }
-                let new_root = rebuild_tree(&old.root, &[change], &mut parent_of);
+                for entry in &created {
+                    parent_of.insert(entry.key, group_owner_key(&group));
+                }
+                let new_root = rebuild_tree(&old.root, &[change], &mut groups);
                 removed.extend(local_removed);
                 to_init.extend(
                     next_entries
@@ -411,6 +417,7 @@ impl Loader {
                 Arc::new(TreeState {
                     root: new_root,
                     parent_of,
+                    groups,
                 })
             });
             (updates, created, removed, to_init)
