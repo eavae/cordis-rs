@@ -175,6 +175,75 @@ async fn group_stop_disposes_subtree() {
     .await;
 }
 
+/// Removing a group entry stops its whole subtree: children created inside
+/// the group *after* it settled are taken out of the tree and their fibers
+/// disposed (the group's stop disposer only sees its apply-time snapshot, so
+/// removal itself must collect and dispose the current children).
+#[tokio::test(flavor = "current_thread")]
+async fn remove_group_disposes_late_children() {
+    async {
+        let root = Context::new();
+        let loader = Loader::new(&root);
+        let dispose_count = Arc::new(AtomicU32::new(0));
+        let dispose_count_apply = dispose_count.clone();
+        loader.mock(
+            "foo",
+            Arc::new(move |_ctx: &Context, _config| {
+                let dispose_count = dispose_count_apply.clone();
+                Effect::Disposer(sync_disposer(move || {
+                    dispose_count.store(dispose_count.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
+                }))
+            }),
+        );
+        let tree = loader.tree_handle();
+        let group = tree.create(group_opts("", vec![]), None, 0).await;
+        tree.await_tree().await;
+        // Created after the group settled, so it is absent from the group's
+        // apply-time stop snapshot.
+        let child = tree.create(foo_opts(), Some(&group.id()), 0).await;
+        tree.await_tree().await;
+        assert_eq!(tree.entries().len(), 2);
+
+        tree.remove(&group.id()).expect("remove group");
+        tree.await_tree().await;
+
+        assert_eq!(tree.entries().len(), 0);
+        assert!(tree.resolve_any(&child.id()).is_err());
+        assert!(
+            child.fiber.lock().is_none(),
+            "removed subtree entries must not keep a fiber"
+        );
+        assert_eq!(dispose_count.load(Ordering::SeqCst), 1);
+    }
+    .await;
+}
+
+/// Moving an entry into a group that has been removed returns an error
+/// instead of panicking (the fallible contract of `move_entry`), and the
+/// entry stays where it was.
+#[tokio::test(flavor = "current_thread")]
+async fn move_into_removed_group_errors() {
+    async {
+        let root = Context::new();
+        let loader = Loader::new(&root);
+        loader.mock("foo", Arc::new(|_ctx: &Context, _config| Effect::None));
+        let tree = loader.tree_handle();
+        let group = tree.create(group_opts("", vec![]), None, 0).await;
+        let victim = tree.create(foo_opts(), None, 0).await;
+        tree.await_tree().await;
+        tree.remove(&group.id()).expect("remove group");
+        tree.await_tree().await;
+
+        let error = tree
+            .move_entry(&victim.id(), Some(&group.id()))
+            .expect_err("move into a removed group must fail");
+        assert!(error.contains("cannot resolve parent group"), "{error}");
+        assert!(tree.resolve_any(&victim.id()).is_ok());
+        assert_eq!(tree.entries().len(), 1);
+    }
+    .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn group_plugin_selection_follows_entry_name() {
     async {

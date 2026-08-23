@@ -324,9 +324,6 @@ impl EntryTree {
                         .lock()
                         .as_ref()
                         .is_some_and(|fiber| fiber.inertia_active())
-                    || (entry.fiber.lock().is_none()
-                        && !entry.disabled()
-                        && entry.options.lock().group != Some(true))
             })
             .count();
         self.tasks.load(Ordering::Relaxed).max(pending)
@@ -482,6 +479,7 @@ impl EntryTree {
     pub fn remove(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let entry = self.resolve_any(id)?;
         let missing = std::cell::Cell::new(false);
+        let removed_subtree = std::cell::RefCell::new(Vec::<Arc<Entry>>::new());
         self.state.rcu(|old| {
             // Locate the entry through the stable key so a concurrent
             // relocation cannot invalidate the id mid-commit.
@@ -493,6 +491,12 @@ impl EntryTree {
                 missing.set(true);
                 return Arc::clone(old);
             };
+            // Capture the removed entry's subtree from the committed state:
+            // the group's stop disposer only sees its apply-time snapshot,
+            // so entries created after the group settled must be collected
+            // and disposed here (mirrors removing a group stopping its
+            // whole subtree).
+            removed_subtree.replace(collect_subtree_entries(&containing, &entry));
             let entry_for_change = entry.clone();
             let change = StructuralChange {
                 chain,
@@ -526,6 +530,11 @@ impl EntryTree {
         let fiber = entry.detach_and_clear_fiber();
         if let Some(fiber) = fiber {
             self.spawn_dispose(fiber);
+        }
+        for child in removed_subtree.into_inner() {
+            if let Some(fiber) = child.detach_and_clear_fiber() {
+                self.spawn_dispose(fiber);
+            }
         }
         self.write();
         Ok(())
@@ -1126,6 +1135,24 @@ fn collect_entries(group: &Arc<EntryGroup>, result: &mut Vec<Arc<Entry>>) {
             collect_entries(subgroup, result);
         }
     }
+}
+
+/// Collects every entry reachable through the subgroup owned by `entry`
+/// (its whole subtree), depth-first, excluding `entry` itself.
+fn collect_subtree_entries(containing: &Arc<EntryGroup>, entry: &Arc<Entry>) -> Vec<Arc<Entry>> {
+    let mut result = Vec::new();
+    let Some((_, subgroup)) = containing
+        .subgroups
+        .iter()
+        .find(|(owner, _)| Arc::ptr_eq(owner, entry))
+    else {
+        return result;
+    };
+    for child in subgroup.entries.iter() {
+        result.push(child.clone());
+        result.extend(collect_subtree_entries(subgroup, child));
+    }
+    result
 }
 
 /// A single config entry (mirrors `Entry` in entry.ts).

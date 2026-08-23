@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use cordis_core::{Context, Effect};
 use cordis_loader::{EntryOptions, Loader};
@@ -65,6 +66,41 @@ async fn resolve_path_and_errors() {
         let error = tree.resolve_group(Some("1")).unwrap_err();
         assert_eq!(error, "entry 1 is not a group");
         assert!(tree.resolve_group(None).is_ok());
+    }
+    .await;
+}
+
+/// `create` mirrors the TS `create`: it resolves even when the plugin cannot
+/// be imported (the failure is logged and the entry stays unregistered), and
+/// the tree must still settle — `await()` only waits on init tasks and
+/// active fibers, not on every entry that ever failed to start.
+#[tokio::test(flavor = "current_thread")]
+async fn create_with_unresolvable_plugin_settles() {
+    async {
+        let root = Context::new();
+        let loader = Loader::new(&root);
+        let tree = loader.tree_handle();
+        let entry = tree
+            .create(
+                EntryOptions {
+                    id: "broken".to_string(),
+                    name: "no-such-plugin".to_string(),
+                    ..Default::default()
+                },
+                None,
+                0,
+            )
+            .await;
+        assert_eq!(entry.id(), "broken");
+        tokio::time::timeout(Duration::from_secs(5), tree.await_tree())
+            .await
+            .expect("tree must settle even when a create cannot import its plugin");
+        assert_eq!(tree.entries().len(), 1);
+        assert!(tree.resolve_path("broken").is_ok());
+        assert!(
+            entry.fiber.lock().is_none(),
+            "a failed import must not leave a fiber"
+        );
     }
     .await;
 }

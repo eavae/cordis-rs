@@ -352,6 +352,73 @@ async fn same_entry_move_remove_interleaving() {
     assert_tree_invariants(&tree);
 }
 
+/// Stress: W workers move the same shared entry between groups concurrently
+/// and *never* remove it — the exact shape the benchmark's
+/// `same_entry_contention` measures. Every move must succeed, the victim
+/// must stay resolvable inside exactly one group, plain moves must never
+/// re-apply or dispose, and the tree must stay structurally sound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn same_entry_concurrent_moves_are_consistent() {
+    const WORKERS: usize = 4;
+    const MOVES_PER_WORKER: usize = 24;
+
+    let root = Context::new();
+    let loader = Loader::new(&root);
+    let applied = Arc::new(AtomicU32::new(0));
+    let disposed = Arc::new(AtomicU32::new(0));
+    loader.mock("noop", noop_plugin(applied.clone(), disposed.clone()));
+    let tree = loader.tree_handle();
+    let groups = create_groups(&tree, 4).await;
+    let victim = tree.create(opts("victim", "noop", false), None, 0).await;
+    tree.await_tree().await;
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(WORKERS));
+    let mut handles = Vec::new();
+    for w in 0..WORKERS {
+        let tree = tree.clone();
+        let barrier = barrier.clone();
+        let groups = groups.clone();
+        handles.push(tokio::task::spawn(async move {
+            barrier.wait().await;
+            let mut moves = 0usize;
+            for round in 0..MOVES_PER_WORKER {
+                let group = &groups[(w + round) % groups.len()];
+                tree.move_entry("victim", Some(group)).expect("move_entry");
+                moves += 1;
+            }
+            moves
+        }));
+    }
+    let mut total_moves = 0usize;
+    for handle in handles {
+        total_moves += handle.await.expect("worker task must not panic");
+    }
+    tokio::time::timeout(Duration::from_secs(30), tree.await_tree())
+        .await
+        .expect("tree must settle");
+
+    assert_eq!(total_moves, WORKERS * MOVES_PER_WORKER);
+    assert_eq!(applied.load(Ordering::SeqCst), 1, "moves never re-apply");
+    assert_eq!(
+        disposed.load(Ordering::SeqCst),
+        0,
+        "plain moves never dispose"
+    );
+    assert_eq!(tree.entries().len(), 4 + 1);
+    assert!(
+        tree.resolve_any("victim").is_ok(),
+        "victim stays resolvable by short id"
+    );
+    let victim_path = victim.id();
+    assert!(
+        groups
+            .iter()
+            .any(|group| victim_path == format!("{group}:victim")),
+        "victim must end inside one of the groups, got {victim_path}"
+    );
+    assert_tree_invariants(&tree);
+}
+
 // ---------------------------------------------------------------------------
 // Scenario 3: remove racing a still-settling fiber / a deferred init.
 // ---------------------------------------------------------------------------
