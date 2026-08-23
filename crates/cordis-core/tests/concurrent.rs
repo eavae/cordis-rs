@@ -19,7 +19,7 @@ fn concurrent_provides_never_lose_updates() {
         handles.push(std::thread::spawn(move || {
             for i in 0..PER_THREAD {
                 let name = format!("s{t}-{i}");
-                root.provide_str(&name, Arc::new(t * PER_THREAD + i))
+                root.provide_named(&name, Arc::new(t * PER_THREAD + i))
                     .unwrap();
             }
         }));
@@ -31,7 +31,7 @@ fn concurrent_provides_never_lose_updates() {
         for i in 0..PER_THREAD {
             let name = format!("s{t}-{i}");
             assert!(
-                root.get_str_non_strict(&name).is_some(),
+                root.get_named_non_strict(&name).is_some(),
                 "lost update for {name}"
             );
         }
@@ -42,7 +42,7 @@ fn concurrent_provides_never_lose_updates() {
 fn concurrent_label_migration_has_single_winner() {
     const THREADS: usize = 8;
     let root = Arc::new(Context::new());
-    root.provide_str("svc", Arc::new(1i32)).unwrap();
+    root.provide_named("svc", Arc::new(1i32)).unwrap();
     let old_label = root.isolate_label("svc").expect("label");
     let new_label: Label = Arc::from("migrated#1");
     let mut handles = Vec::new();
@@ -65,7 +65,7 @@ fn concurrent_label_migration_has_single_winner() {
     );
     // The entry moved out of the old realm: it is no longer visible under
     // the old label, but resolves again once the overlay follows it.
-    assert!(root.get_str_non_strict("svc").is_none());
+    assert!(root.get_named_non_strict("svc").is_none());
     root.set_isolate("svc", new_label);
-    assert!(root.get_str_non_strict("svc").is_some());
+    assert!(root.get_named_non_strict("svc").is_some());
 }

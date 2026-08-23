@@ -34,9 +34,9 @@ impl ReflectService {
         strict: bool,
     ) -> Option<Arc<dyn Any + Send + Sync>> {
         if strict {
-            ctx.get_str(name)
+            ctx.get_named(name)
         } else {
-            ctx.get_str_non_strict(name)
+            ctx.get_named_non_strict(name)
         }
     }
 
@@ -50,12 +50,12 @@ impl ReflectService {
         name: &str,
         value: Arc<dyn Any + Send + Sync>,
     ) -> Result<(), String> {
-        ctx.set_str(name, value)
+        ctx.set_named(name, value)
     }
 
     /// Whether `name` resolves as a property (mirrors the `in` operator).
     pub fn has(&self, ctx: &Context, name: &str) -> bool {
-        ctx.has_str(name)
+        ctx.has_named(name)
     }
 
     /// Registers a named accessor (mirrors `ctx.accessor(name, { get, set })`).

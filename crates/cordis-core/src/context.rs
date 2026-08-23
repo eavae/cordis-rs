@@ -64,11 +64,11 @@ pub type ValueSerializer = Arc<dyn Fn(&dyn Any) -> Option<String> + Send + Sync>
 ///
 /// Bundles the three optional knobs of a [`Context::provide`] variant so a
 /// registration reads as one value instead of a growing list of `Option`
-/// parameters. The convenience methods ([`Context::provide_str`],
-/// [`Context::provide_str_with_check`], [`Context::provide_str_with_json`])
+/// parameters. The convenience methods ([`Context::provide_named`],
+/// [`Context::provide_named_with_check`], [`Context::provide_named_with_json`])
 /// fill the fields they need; callers that need a combination (e.g. a check
 /// plus a serializer) build one explicitly with
-/// [`Context::provide_str_with_options`].
+/// [`Context::provide_named_with_options`].
 #[derive(Clone, Default)]
 pub struct ProvideOptions {
     /// An availability check (mirrors `Service::check`).
@@ -404,15 +404,15 @@ pub struct ServiceShadow {
 /// caller's context (used for intercept, fiber and other chain reads).
 /// [`ShadowContext`] models the same split explicitly:
 ///
-/// - dependency reads ([`get_str`](Self::get_str), [`get`](Self::get),
-///   [`has_str`](Self::has_str), ...) resolve through the service's own
+/// - dependency reads ([`get_named`](Self::get_named), [`get`](Self::get),
+///   [`has_named`](Self::has_named), ...) resolve through the service's own
 ///   shadow context (`own`);
 /// - everything else dereferences to the caller's context (`caller`), so
 ///   `resolve_config`, `fiber`, `plugin`, `effect`, events and other
 ///   `Context` APIs behave as if called from the caller's scope.
 ///
 /// The framework constructs a [`ShadowContext`] for callable invocations
-/// ([`Context::invoke_str`]); callers of regular service methods construct
+/// ([`Context::invoke_named`]); callers of regular service methods construct
 /// one explicitly (typically with [`Self::for_service`] and the callee's
 /// shadow from [`Context::shadow_of`]).
 #[derive(Clone, Debug)]
@@ -453,18 +453,18 @@ impl ShadowContext {
 
     /// Dynamic dependency read through the service's own scope (mirrors
     /// `this.ctx[name]` in the TS reference).
-    pub fn get_str(&self, name: &str) -> Option<Arc<dyn Any + Send + Sync>> {
-        self.own.get_str(name)
+    pub fn get_named(&self, name: &str) -> Option<Arc<dyn Any + Send + Sync>> {
+        self.own.get_named(name)
     }
 
     /// Strict dynamic dependency read through the service's own scope.
-    pub fn get_str_strict(&self, name: &str) -> Result<Arc<dyn Any + Send + Sync>, String> {
-        self.own.get_str_strict(name)
+    pub fn get_named_strict(&self, name: &str) -> Result<Arc<dyn Any + Send + Sync>, String> {
+        self.own.get_named_strict(name)
     }
 
     /// Non-strict dynamic dependency read through the service's own scope.
-    pub fn get_str_non_strict(&self, name: &str) -> Option<Arc<dyn Any + Send + Sync>> {
-        self.own.get_str_non_strict(name)
+    pub fn get_named_non_strict(&self, name: &str) -> Option<Arc<dyn Any + Send + Sync>> {
+        self.own.get_named_non_strict(name)
     }
 
     /// Typed dependency read through the service's own scope.
@@ -473,8 +473,8 @@ impl ShadowContext {
     }
 
     /// Whether `name` resolves as a property in the service's own scope.
-    pub fn has_str(&self, name: &str) -> bool {
-        self.own.has_str(name)
+    pub fn has_named(&self, name: &str) -> bool {
+        self.own.has_named(name)
     }
 
     /// Whether any store entry with `name` exists in the service's own
@@ -493,7 +493,7 @@ impl ShadowContext {
     /// `this.ctx[name](...)`): the callable is resolved through the
     /// service's own scope and the invocation receives this method's caller
     /// chain.
-    pub fn invoke_str(
+    pub fn invoke_named(
         &self,
         name: &str,
         init: Option<Arc<dyn Any + Send + Sync>>,
@@ -513,12 +513,12 @@ impl ShadowContext {
         )
     }
 
-    /// Typed variant of [`ShadowContext::invoke_str`].
+    /// Typed variant of [`ShadowContext::invoke_named`].
     pub fn invoke<S: Service>(
         &self,
         init: Option<Arc<dyn Any + Send + Sync>>,
     ) -> Option<Arc<dyn Any + Send + Sync>> {
-        self.invoke_str(S::NAME, init)
+        self.invoke_named(S::NAME, init)
     }
 
     /// Returns a logger bound to this service-method context.
@@ -629,7 +629,7 @@ impl Context {
     /// Dynamic access runs through the `internal/get` waterfall: listeners
     /// may override the value or call `next()` to fall back to the strict
     /// store lookup.
-    pub fn get_str(&self, name: &str) -> Option<Arc<dyn Any + Send + Sync>> {
+    pub fn get_named(&self, name: &str) -> Option<Arc<dyn Any + Send + Sync>> {
         let error = format!("cannot get property \"{name}\" without inject");
         let args: Vec<Arc<dyn Any + Send + Sync>> = vec![
             Arc::new(self.clone()),
@@ -776,23 +776,23 @@ impl Context {
     ///
     /// Returns an error with the TS-compatible message when the property is
     /// missing or the context is inactive.
-    pub fn get_str_strict(&self, name: &str) -> Result<Arc<dyn Any + Send + Sync>, String> {
+    pub fn get_named_strict(&self, name: &str) -> Result<Arc<dyn Any + Send + Sync>, String> {
         if self.fiber.uid().is_none() {
             return Err(format!(
                 "cannot get required service \"{name}\" in inactive context"
             ));
         }
-        self.get_str(name)
+        self.get_named(name)
             .ok_or_else(|| format!("cannot get property \"{name}\" without inject"))
     }
 
     /// Reads a service without requiring its provider fiber to be `ACTIVE`
     /// (mirrors `reflect.get(name, false)`).
     ///
-    /// Unlike [`Context::get_str`] this bypasses the `internal/get`
+    /// Unlike [`Context::get_named`] this bypasses the `internal/get`
     /// waterfall and returns the value of any registered entry, even while
     /// the provider fiber is unloading or failed.
-    pub fn get_str_non_strict(&self, name: &str) -> Option<Arc<dyn Any + Send + Sync>> {
+    pub fn get_named_non_strict(&self, name: &str) -> Option<Arc<dyn Any + Send + Sync>> {
         self.inner
             .lookup_non_strict(name)
             .map(|entry| entry.value.clone())
@@ -803,7 +803,7 @@ impl Context {
     ///
     /// Rust contexts have no dynamic own properties, so the "own property"
     /// source of the TS `has` handler is not applicable.
-    pub fn has_str(&self, name: &str) -> bool {
+    pub fn has_named(&self, name: &str) -> bool {
         self.inner.props.load_full().contains_key(name)
             || self.inner.lookup_non_strict(name).is_some()
     }
@@ -818,7 +818,7 @@ impl Context {
     /// provided the service may set its value; otherwise the
     /// `"cannot set property \"{name}\" in multiple fibers"` error is
     /// returned.
-    pub fn set_str(&self, name: &str, value: Arc<dyn Any + Send + Sync>) -> Result<(), String> {
+    pub fn set_named(&self, name: &str, value: Arc<dyn Any + Send + Sync>) -> Result<(), String> {
         let error = format!("cannot set property \"{name}\" without provide");
         let args: Vec<Arc<dyn Any + Send + Sync>> = vec![
             Arc::new(self.clone()),
@@ -831,7 +831,7 @@ impl Context {
         let tail = WaterfallNext::new(move || {
             Box::pin(async move {
                 let result: Option<Arc<dyn Any + Send + Sync>> =
-                    match this.set_str_impl(&name, value) {
+                    match this.set_named_impl(&name, value) {
                         Ok(()) => Some(Arc::new(true)),
                         Err(message) => Some(Arc::new(SetError(message))),
                     };
@@ -864,7 +864,7 @@ impl Context {
         }
     }
 
-    fn set_str_impl(&self, name: &str, value: Arc<dyn Any + Send + Sync>) -> Result<(), String> {
+    fn set_named_impl(&self, name: &str, value: Arc<dyn Any + Send + Sync>) -> Result<(), String> {
         let label = self
             .inner
             .overlay
@@ -919,7 +919,7 @@ impl Context {
 
     /// Looks up a typed service.
     pub fn get<S: Service>(&self) -> Option<Arc<S>> {
-        self.get_str(S::NAME)?.downcast::<S>().ok()
+        self.get_named(S::NAME)?.downcast::<S>().ok()
     }
 
     /// Registers a service by name through the current fiber's effect system.
@@ -928,22 +928,22 @@ impl Context {
     /// no label exists yet, one is created on the root layer (mirroring
     /// `ctx.root[symbols.isolate][name] ??= Symbol(name)` in the TS source).
     /// The returned handle disposes the registration and notifies consumers.
-    pub fn provide_str(
+    pub fn provide_named(
         &self,
         name: &str,
         value: Arc<dyn Any + Send + Sync>,
     ) -> Result<Arc<EffectHandle>, String> {
-        self.provide_str_with_options(name, value, ProvideOptions::default())
+        self.provide_named_with_options(name, value, ProvideOptions::default())
     }
 
     /// Registers a service with an explicit availability check.
-    pub fn provide_str_with_check(
+    pub fn provide_named_with_check(
         &self,
         name: &str,
         value: Arc<dyn Any + Send + Sync>,
         check: Option<ServiceCheck>,
     ) -> Result<Arc<EffectHandle>, String> {
-        self.provide_str_with_options(
+        self.provide_named_with_options(
             name,
             value,
             ProvideOptions {
@@ -959,13 +959,13 @@ impl Context {
     /// `.so` bridge (and [`Context::serializer_of`]) use it, so a new value
     /// type is supported at the provide site instead of by extending host
     /// serialization code.
-    pub fn provide_str_with_json(
+    pub fn provide_named_with_json(
         &self,
         name: &str,
         value: Arc<dyn Any + Send + Sync>,
         to_json: ValueSerializer,
     ) -> Result<Arc<EffectHandle>, String> {
-        self.provide_str_with_options(
+        self.provide_named_with_options(
             name,
             value,
             ProvideOptions {
@@ -983,7 +983,7 @@ impl Context {
     /// TS property assignment), and the authoritative check inside the
     /// store's compare-and-swap loop catches a concurrent registration that
     /// won the race. Both paths report the same message.
-    pub fn provide_str_with_options(
+    pub fn provide_named_with_options(
         &self,
         name: &str,
         value: Arc<dyn Any + Send + Sync>,
@@ -1100,7 +1100,7 @@ impl Context {
             Arc::new(move |raw: &dyn Any| raw.downcast_ref::<S>().and_then(|s| s.to_json_value()))
                 as ValueSerializer
         };
-        self.provide_str_with_options(
+        self.provide_named_with_options(
             S::NAME,
             value,
             ProvideOptions {
@@ -1112,11 +1112,11 @@ impl Context {
     }
 
     /// Returns the cross-boundary serializer attached to the service at
-    /// `name`, if any (see [`Context::provide_str_with_json`] and
+    /// `name`, if any (see [`Context::provide_named_with_json`] and
     /// [`Service::to_json_value`]).
     ///
     /// The lookup is strict (the provider fiber must be `ACTIVE`), mirroring
-    /// [`Context::get_str`].
+    /// [`Context::get_named`].
     pub fn serializer_of(&self, name: &str) -> Option<ValueSerializer> {
         self.inner.lookup_strict(name)?.to_json.clone()
     }
@@ -1127,7 +1127,7 @@ impl Context {
     /// callable's recorded shadow (its own registration context) and whose
     /// caller is this context — the faithful counterpart of the JS proxy
     /// injecting `this.ctx` into `[Service.invoke]`.
-    pub fn invoke_str(
+    pub fn invoke_named(
         &self,
         name: &str,
         init: Option<Arc<dyn Any + Send + Sync>>,
@@ -1152,7 +1152,7 @@ impl Context {
         &self,
         init: Option<Arc<dyn Any + Send + Sync>>,
     ) -> Option<Arc<dyn Any + Send + Sync>> {
-        self.invoke_str(S::NAME, init)
+        self.invoke_named(S::NAME, init)
     }
 
     /// Returns a new context with an additional isolate layer.
@@ -1343,7 +1343,7 @@ impl Context {
             .iter()
             .map(|(key, target_name)| {
                 let target_name = target_name.to_string();
-                let get: MixinGet = Arc::new(move |ctx| ctx.get_str(&target_name));
+                let get: MixinGet = Arc::new(move |ctx| ctx.get_named(&target_name));
                 (key.to_string(), Arc::new(MixinAccessor { get, set: None }))
             })
             .collect();
@@ -1582,7 +1582,7 @@ impl Context {
 
     /// Resolves the shared events service directly from the store.
     ///
-    /// Event dispatch must not resolve through `get_str`'s `internal/get`
+    /// Event dispatch must not resolve through `get_named`'s `internal/get`
     /// waterfall, or a dynamic get would recurse forever through the events
     /// service lookup. The framework services are always reachable, even
     /// while the owning fiber is unloading.
@@ -1790,7 +1790,7 @@ impl Context {
     fn provide_inner<S: Service>(&self, value: S) {
         // Framework services never collide and live for the whole chain.
         drop(
-            self.provide_str(S::NAME, Arc::new(value))
+            self.provide_named(S::NAME, Arc::new(value))
                 .expect("framework service must register"),
         );
     }

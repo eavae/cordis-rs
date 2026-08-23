@@ -71,9 +71,9 @@ async fn association_service_injection() {
 async fn association_property_injection() {
     async {
         let root = Context::new();
-        drop(root.provide_str("foo.bar", Arc::new(3i32)).unwrap());
+        drop(root.provide_named("foo.bar", Arc::new(3i32)).unwrap());
         drop(
-            root.provide_str("foo.baz", Arc::new("baz-value".to_string()))
+            root.provide_named("foo.baz", Arc::new("baz-value".to_string()))
                 .unwrap(),
         );
         let foo_fiber = root.plugin(
@@ -114,7 +114,7 @@ async fn association_property_injection() {
 async fn association_duplicate_declaration_errors() {
     async {
         let root = Context::new();
-        drop(root.provide_str("foo.bar", Arc::new(1i32)).unwrap());
+        drop(root.provide_named("foo.bar", Arc::new(1i32)).unwrap());
         root.mixin("foo", &[("bar", "foo.bar")]).unwrap();
         let error = root.mixin("foo", &[("bar", "foo.bar")]).unwrap_err();
         assert!(error.contains("already declared"), "{error}");

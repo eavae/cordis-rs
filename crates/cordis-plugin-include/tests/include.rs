@@ -48,14 +48,14 @@ fn setup_loader(loader: &Loader) {
                 .and_then(|value| value.as_str())
                 .unwrap_or("default")
                 .to_string();
-            drop(ctx.provide_str("greeting", Arc::new(value)).unwrap());
+            drop(ctx.provide_named("greeting", Arc::new(value)).unwrap());
             Effect::None
         }),
     );
 }
 
 fn greeting(root: &Context) -> Option<String> {
-    root.get_str("greeting")
+    root.get_named("greeting")
         .and_then(|value| value.downcast::<String>().ok())
         .map(|value| value.to_string())
 }

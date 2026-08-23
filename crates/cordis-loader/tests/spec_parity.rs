@@ -60,7 +60,7 @@ fn bar_plugin() -> cordis_core::ApplyFn {
             .unwrap_or("default")
             .to_string();
         drop(
-            ctx.provide_str(
+            ctx.provide_named(
                 "bar",
                 Arc::new(BarValue { value }) as Arc<dyn Any + Send + Sync>,
             )
@@ -100,7 +100,7 @@ async fn wait_until(mut check: impl FnMut() -> bool) {
 fn get_bar(fiber: &Arc<cordis_core::Fiber>) -> Option<String> {
     fiber
         .context()
-        .get_str("bar")
+        .get_named("bar")
         .and_then(|value| value.downcast::<BarValue>().ok())
         .map(|value| value.value.clone())
 }

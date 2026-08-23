@@ -155,7 +155,7 @@ async fn service_check_gates_injector() {
                 as Arc<dyn Fn(&Context) -> bool + Send + Sync>
         };
         let handle = root
-            .provide_str_with_check("foo", Arc::new(Foo), Some(check.clone()))
+            .provide_named_with_check("foo", Arc::new(Foo), Some(check.clone()))
             .unwrap();
         consumer.wait().await.unwrap();
         assert_eq!(
@@ -169,7 +169,7 @@ async fn service_check_gates_injector() {
         handle.dispose().await.unwrap();
         available.store(true, Ordering::SeqCst);
         drop(
-            root.provide_str_with_check("foo", Arc::new(Foo), Some(check))
+            root.provide_named_with_check("foo", Arc::new(Foo), Some(check))
                 .unwrap(),
         );
         consumer.wait().await.unwrap();
@@ -210,7 +210,7 @@ async fn service_check_may_reenter_notify() {
             }) as Arc<dyn Fn(&Context) -> bool + Send + Sync>
         };
         let _handle = root
-            .provide_str_with_check("foo", Arc::new(Foo), Some(check))
+            .provide_named_with_check("foo", Arc::new(Foo), Some(check))
             .unwrap();
         consumer.wait().await.unwrap();
         assert_eq!(callback.load(Ordering::SeqCst), 1);
@@ -587,7 +587,7 @@ async fn service_async_defers_until_dependencies_arrive() {
         assert_eq!(fiber.state(), FiberState::Pending);
         assert_eq!(built.load(Ordering::SeqCst), 0);
 
-        drop(root.provide_str("database", Arc::new(7_u32)).unwrap());
+        drop(root.provide_named("database", Arc::new(7_u32)).unwrap());
         fiber.wait().await.unwrap();
         assert_eq!(built.load(Ordering::SeqCst), 1);
         assert!(root.get::<Foo>().is_some());
@@ -597,7 +597,7 @@ async fn service_async_defers_until_dependencies_arrive() {
 
 /// The provider-attached serializer travels with the store entry: typed
 /// services opt in through `Service::to_json_value`, untyped values through
-/// `provide_str_with_json`, and `set_str` keeps the serializer on updates.
+/// `provide_named_with_json`, and `set_named` keeps the serializer on updates.
 #[tokio::test(flavor = "current_thread")]
 async fn attached_serializer_travels_with_value() {
     async {
@@ -614,30 +614,30 @@ async fn attached_serializer_travels_with_value() {
         let root = Context::new();
         root.provide(Arc::new(JsonService)).unwrap();
         let serializer = root.serializer_of("json-service").expect("attached");
-        let value = root.get_str("json-service").unwrap();
+        let value = root.get_named("json-service").unwrap();
         assert_eq!(serializer(value.as_ref()).as_deref(), Some("{\"ok\":true}"));
 
         let explicit: cordis_core::ValueSerializer =
             Arc::new(|raw: &dyn std::any::Any| raw.downcast_ref::<i32>().map(|n| n.to_string()));
-        root.provide_str_with_json("count", Arc::new(1_i32), explicit)
+        root.provide_named_with_json("count", Arc::new(1_i32), explicit)
             .unwrap();
         assert_eq!(
             root.serializer_of("count")
-                .and_then(|s| s(root.get_str("count").unwrap().as_ref()))
+                .and_then(|s| s(root.get_named("count").unwrap().as_ref()))
                 .as_deref(),
             Some("1")
         );
 
-        root.set_str("count", Arc::new(2_i32)).unwrap();
+        root.set_named("count", Arc::new(2_i32)).unwrap();
         assert_eq!(
             root.serializer_of("count")
-                .and_then(|s| s(root.get_str("count").unwrap().as_ref()))
+                .and_then(|s| s(root.get_named("count").unwrap().as_ref()))
                 .as_deref(),
             Some("2"),
-            "set_str must preserve the attached serializer"
+            "set_named must preserve the attached serializer"
         );
 
-        // `provide_str_with_options` composes a check and a serializer in
+        // `provide_named_with_options` composes a check and a serializer in
         // one registration (the combination no single convenience method
         // covers).
         let checked = Arc::new(AtomicU32::new(0));
@@ -650,7 +650,7 @@ async fn attached_serializer_travels_with_value() {
         };
         let to_json: cordis_core::ValueSerializer =
             Arc::new(|raw: &dyn std::any::Any| raw.downcast_ref::<bool>().map(|b| b.to_string()));
-        root.provide_str_with_options(
+        root.provide_named_with_options(
             "checked-json",
             Arc::new(true),
             cordis_core::ProvideOptions {
@@ -662,7 +662,7 @@ async fn attached_serializer_travels_with_value() {
         .unwrap();
         assert_eq!(
             root.serializer_of("checked-json")
-                .and_then(|s| s(root.get_str("checked-json").unwrap().as_ref()))
+                .and_then(|s| s(root.get_named("checked-json").unwrap().as_ref()))
                 .as_deref(),
             Some("true")
         );

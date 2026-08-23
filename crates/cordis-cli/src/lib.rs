@@ -313,7 +313,7 @@ impl ExitSignals {
         }
         #[cfg(not(unix))]
         {
-            ExitSignals
+            ExitSignals {}
         }
     }
 

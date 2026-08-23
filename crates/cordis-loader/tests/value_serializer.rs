@@ -2,9 +2,9 @@
 //!
 //! Covers the two extension paths added for the open/closed review: a typed
 //! service opting into JSON via `Service::to_json_value`, and an untyped
-//! value carrying an explicit serializer via `provide_str_with_json`. Both
+//! value carrying an explicit serializer via `provide_named_with_json`. Both
 //! are readable through the vtable `get` without modifying host code, and a
-//! `set_str` update keeps the attached serializer.
+//! `set_named` update keeps the attached serializer.
 
 use std::any::Any;
 use std::ffi::{CStr, CString};
@@ -63,7 +63,7 @@ fn typed_service_serializer_crosses_host_get() {
     .expect("provide greeting");
 
     let serializer = root.serializer_of("greeting").expect("attached");
-    let value = root.get_str("greeting").expect("resolved");
+    let value = root.get_named("greeting").expect("resolved");
     assert_eq!(
         serializer(value.as_ref()).as_deref(),
         Some("\"hi\""),
@@ -78,25 +78,26 @@ fn typed_service_serializer_crosses_host_get() {
 }
 
 /// An untyped value with an explicit serializer (`i32` is not in the built-in
-/// whitelist) becomes readable over the bridge, and a `set_str` update keeps
+/// whitelist) becomes readable over the bridge, and a `set_named` update keeps
 /// the serializer attached.
 #[test]
 fn provide_str_with_json_and_set_preserves_serializer() {
     let root = Context::new();
     let serializer: cordis_core::ValueSerializer =
         Arc::new(|value: &dyn Any| value.downcast_ref::<i32>().map(|n| n.to_string()));
-    root.provide_str_with_json("count", Arc::new(42_i32), serializer)
+    root.provide_named_with_json("count", Arc::new(42_i32), serializer)
         .expect("provide count");
 
     assert_eq!(host_get_json(&root, "count").as_deref(), Some("42"));
 
     // A same-fiber update replaces the value but keeps the serializer.
-    root.set_str("count", Arc::new(43_i32)).expect("set count");
+    root.set_named("count", Arc::new(43_i32))
+        .expect("set count");
     assert_eq!(host_get_json(&root, "count").as_deref(), Some("43"));
 
     // Without an attached serializer the built-in whitelist still applies:
     // `i32` was never serializable, so the bridge keeps returning null.
-    root.provide_str("plain", Arc::new(7_i32))
+    root.provide_named("plain", Arc::new(7_i32))
         .expect("provide plain");
     assert_eq!(
         host_get_json(&root, "plain"),

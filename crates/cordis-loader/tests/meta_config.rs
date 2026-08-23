@@ -14,12 +14,7 @@ static FIXTURE_LOCK: Mutex<()> = Mutex::new(());
 
 fn fixture_path() -> PathBuf {
     // `cargo test` does not emit fixture cdylibs; build them on demand.
-    cordis_fixture_builder::ensure_fixtures(&["cordis-fixture-meta"]);
-    cordis_fixture_builder::artifact_dir().join(if cfg!(target_os = "macos") {
-        "libcordis_fixture_meta.dylib"
-    } else {
-        "libcordis_fixture_meta.so"
-    })
+    cordis_fixture_builder::fixture_path("cordis-fixture-meta")
 }
 
 extern "C" fn log_message(message: *const std::ffi::c_char) {

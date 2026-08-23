@@ -54,7 +54,7 @@ impl Service for Provider {
 async fn fiber_inertia_lock_1() {
     super::with_timers(|timers| async move {
         let root = Context::new();
-        let dispose = root.provide_str("foo", Arc::new(1i32)).unwrap();
+        let dispose = root.provide_named("foo", Arc::new(1i32)).unwrap();
         let timers_for_cb = timers.clone();
         let fiber = root.inject(
             &["foo"],
@@ -83,7 +83,7 @@ async fn fiber_inertia_lock_1() {
         timers.advance(400).await;
         assert_eq!(fiber.state(), FiberState::Unloading);
 
-        drop(root.provide_str("foo", Arc::new(1i32)).unwrap());
+        drop(root.provide_named("foo", Arc::new(1i32)).unwrap());
         tokio::task::yield_now().await;
         timers.advance(1000).await;
         assert_eq!(fiber.state(), FiberState::Loading);
@@ -98,7 +98,7 @@ async fn fiber_inertia_lock_1() {
 async fn fiber_inertia_lock_2() {
     super::with_timers(|timers| async move {
         let root = Context::new();
-        let dispose = root.provide_str("foo", Arc::new(1i32)).unwrap();
+        let dispose = root.provide_named("foo", Arc::new(1i32)).unwrap();
         let timers_for_cb = timers.clone();
         let fiber = root.inject(
             &["foo"],
@@ -123,7 +123,7 @@ async fn fiber_inertia_lock_2() {
         timers.advance(400).await;
         assert_eq!(fiber.state(), FiberState::Loading);
 
-        drop(root.provide_str("foo", Arc::new(2i32)).unwrap());
+        drop(root.provide_named("foo", Arc::new(2i32)).unwrap());
         timers.advance(400).await;
         assert_eq!(fiber.state(), FiberState::Active);
     })
@@ -570,7 +570,7 @@ async fn effect_callback_panic_fails_owning_fiber_only() {
         );
         assert_eq!(fiber_a.state(), FiberState::Failed);
         assert!(
-            root.get_str_non_strict("foo").is_none(),
+            root.get_named_non_strict("foo").is_none(),
             "a failed fiber must unload its services"
         );
         fiber_b.wait().await.unwrap();
@@ -677,7 +677,7 @@ async fn update_on_pending_fiber_applies_config_on_activation() {
         assert_eq!(fiber.state(), FiberState::Pending);
         assert!(applied.lock().is_empty());
 
-        drop(root.provide_str("database", Arc::new(7_u32)).unwrap());
+        drop(root.provide_named("database", Arc::new(7_u32)).unwrap());
         fiber.wait().await.unwrap();
         assert_eq!(fiber.state(), FiberState::Active);
         assert_eq!(applied.lock().as_slice(), &["second"]);

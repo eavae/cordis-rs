@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+#[cfg(unix)]
 use std::time::Duration;
 
 /// Path to the built `cordis-cli` binary; `cargo test` sets this for the
@@ -13,12 +14,7 @@ fn cli_bin() -> &'static str {
 
 fn fixture_path() -> PathBuf {
     // `cargo test` does not emit fixture cdylibs; build them on demand.
-    cordis_fixture_builder::ensure_fixtures(&["cordis-fixture-meta"]);
-    cordis_fixture_builder::artifact_dir().join(if cfg!(target_os = "macos") {
-        "libcordis_fixture_meta.dylib"
-    } else {
-        "libcordis_fixture_meta.so"
-    })
+    cordis_fixture_builder::fixture_path("cordis-fixture-meta")
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -34,11 +30,7 @@ fn cli_starts_and_exits_on_signal() {
     let dir = temp_dir("smoke");
     let plugins = dir.join("plugins");
     fs::create_dir_all(&plugins).unwrap();
-    let plugin_path = plugins.join(if cfg!(target_os = "macos") {
-        "meta.dylib"
-    } else {
-        "meta.so"
-    });
+    let plugin_path = plugins.join(cordis_fixture_builder::artifact_file("cordis-fixture-meta"));
     fs::copy(fixture_path(), &plugin_path).unwrap();
     fs::write(
         dir.join("cordis.yml"),
@@ -90,11 +82,7 @@ fn cli_accepts_cordis_shared_env() {
     fs::create_dir_all(&plugins).unwrap();
     fs::copy(
         fixture_path(),
-        plugins.join(if cfg!(target_os = "macos") {
-            "meta.dylib"
-        } else {
-            "meta.so"
-        }),
+        plugins.join(cordis_fixture_builder::artifact_file("cordis-fixture-meta")),
     )
     .unwrap();
     fs::write(
@@ -148,11 +136,7 @@ fn cli_fails_on_invalid_plugin_config() {
     fs::create_dir_all(&plugins).unwrap();
     fs::copy(
         fixture_path(),
-        plugins.join(if cfg!(target_os = "macos") {
-            "meta.dylib"
-        } else {
-            "meta.so"
-        }),
+        plugins.join(cordis_fixture_builder::artifact_file("cordis-fixture-meta")),
     )
     .unwrap();
     fs::write(

@@ -20,12 +20,7 @@ static FIXTURE_LOCK: Mutex<()> = Mutex::new(());
 
 fn fixture_path() -> PathBuf {
     // `cargo test` does not emit fixture cdylibs; build them on demand.
-    cordis_fixture_builder::ensure_fixtures(&["cordis-fixture-context"]);
-    cordis_fixture_builder::artifact_dir().join(if cfg!(target_os = "macos") {
-        "libcordis_fixture_context.dylib"
-    } else {
-        "libcordis_fixture_context.so"
-    })
+    cordis_fixture_builder::fixture_path("cordis-fixture-context")
 }
 
 extern "C" fn log_message(message: *const std::ffi::c_char) {
@@ -116,7 +111,7 @@ async fn provide_get_event_and_disposers() {
         // Host reads the service the plugin provided in apply.
         let greeting = entry
             .ctx
-            .get_str("greeting")
+            .get_named("greeting")
             .expect("plugin must provide greeting")
             .downcast_ref::<serde_yaml_ng::Value>()
             .cloned()
@@ -215,7 +210,7 @@ async fn isolate_scopes_provide_get() {
         // The isolated realm sees only its own greeting.
         let isolated_greeting = isolated_entry
             .ctx
-            .get_str("greeting")
+            .get_named("greeting")
             .expect("isolated entry must see its own greeting")
             .downcast_ref::<serde_yaml_ng::Value>()
             .cloned()
@@ -225,7 +220,7 @@ async fn isolate_scopes_provide_get() {
         // The shared realm sees the shared greeting, not the isolated one.
         let shared_greeting = shared_entry
             .ctx
-            .get_str("greeting")
+            .get_named("greeting")
             .expect("shared entry must see the shared greeting")
             .downcast_ref::<serde_yaml_ng::Value>()
             .cloned()
@@ -234,7 +229,7 @@ async fn isolate_scopes_provide_get() {
 
         // Root (no isolate label for greeting) sees only the shared one.
         let root_greeting = root
-            .get_str("greeting")
+            .get_named("greeting")
             .expect("root must see the shared greeting")
             .downcast_ref::<serde_yaml_ng::Value>()
             .cloned()

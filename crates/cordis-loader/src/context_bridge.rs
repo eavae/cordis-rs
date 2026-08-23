@@ -222,7 +222,7 @@ pub unsafe extern "C" fn host_provide(
         return 1;
     };
     let value = payload_to_value(payload);
-    match ctx.provide_str(name, Arc::new(value)) {
+    match ctx.provide_named(name, Arc::new(value)) {
         Ok(_) => 0,
         Err(message) => {
             ctx.logger()
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn host_get(handle: *mut PluginHandle, name: *const c_char
     let Some(ctx) = session_ctx(handle) else {
         return std::ptr::null();
     };
-    let Some(value) = ctx.get_str(name) else {
+    let Some(value) = ctx.get_named(name) else {
         return std::ptr::null();
     };
     // The provider-attached serializer wins; values provided without one

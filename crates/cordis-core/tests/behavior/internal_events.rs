@@ -193,7 +193,10 @@ async fn internal_dispatch_async_failure_cannot_veto() {
 #[test]
 fn internal_get_hook_overrides_dynamic_access() {
     let root = Context::new();
-    assert!(root.get_str("loader").is_none(), "no loader without a hook");
+    assert!(
+        root.get_named("loader").is_none(),
+        "no loader without a hook"
+    );
 
     let get_hook: EventCallback = event_listener_async(|args, next| async move {
         let name = args[1].downcast_ref::<String>().unwrap().clone();
@@ -216,7 +219,7 @@ fn internal_get_hook_overrides_dynamic_access() {
     );
 
     // Hook short-circuits a missing service (MockLoader-style root access).
-    let loader = root.get_str("loader").expect("hook must provide loader");
+    let loader = root.get_named("loader").expect("hook must provide loader");
     assert_eq!(
         loader.downcast_ref::<String>().unwrap(),
         "mock loader",
@@ -224,8 +227,8 @@ fn internal_get_hook_overrides_dynamic_access() {
     );
 
     // Hook overrides a real service value.
-    drop(root.provide_str("foo", Arc::new(1u32)).unwrap());
-    let foo = root.get_str("foo").expect("foo is provided");
+    drop(root.provide_named("foo", Arc::new(1u32)).unwrap());
+    let foo = root.get_named("foo").expect("foo is provided");
     assert_eq!(
         foo.downcast_ref::<String>().unwrap(),
         "overridden",
@@ -234,7 +237,7 @@ fn internal_get_hook_overrides_dynamic_access() {
 
     // Falling through with next() keeps the strict lookup behavior.
     assert!(
-        root.get_str("nope").is_none(),
+        root.get_named("nope").is_none(),
         "next() falls back to lookup"
     );
 }
@@ -245,7 +248,7 @@ fn internal_get_hook_overrides_dynamic_access() {
 #[test]
 fn internal_set_hook_intercepts_write() {
     let root = Context::new();
-    drop(root.provide_str("foo", Arc::new(1u32)).unwrap());
+    drop(root.provide_named("foo", Arc::new(1u32)).unwrap());
 
     let intercept = Arc::new(AtomicBool::new(false));
     let hook_intercept = intercept.clone();
@@ -274,9 +277,9 @@ fn internal_set_hook_intercepts_write() {
 
     // Hook accepts the write without calling next(): the store is untouched.
     intercept.store(true, Ordering::SeqCst);
-    root.set_str("foo", Arc::new(2u32))
+    root.set_named("foo", Arc::new(2u32))
         .expect("intercepted write");
-    let foo = root.get_str("foo").unwrap();
+    let foo = root.get_named("foo").unwrap();
     assert_eq!(
         foo.downcast_ref::<u32>().copied(),
         Some(1),
@@ -285,14 +288,14 @@ fn internal_set_hook_intercepts_write() {
 
     // Falling through with next() updates the store.
     intercept.store(false, Ordering::SeqCst);
-    root.set_str("foo", Arc::new(2u32))
+    root.set_named("foo", Arc::new(2u32))
         .expect("fallthrough write");
-    let foo = root.get_str("foo").unwrap();
+    let foo = root.get_named("foo").unwrap();
     assert_eq!(foo.downcast_ref::<u32>().copied(), Some(2));
 
-    // A hook rejecting the write makes set_str fail.
+    // A hook rejecting the write makes set_named fail.
     assert!(
-        root.set_str("bar", Arc::new(3u32)).is_err(),
+        root.set_named("bar", Arc::new(3u32)).is_err(),
         "rejected write must fail"
     );
 }
@@ -327,7 +330,7 @@ async fn internal_service_broadcasts_to_same_realm() {
 
         // Provided on the root realm: only the root listener sees it.
         let root_provide = root
-            .provide_str("foo", Arc::new("root foo".to_string()))
+            .provide_named("foo", Arc::new("root foo".to_string()))
             .unwrap();
         assert_eq!(root_seen.lock().as_slice(), &["root foo".to_string()]);
         assert!(
@@ -338,7 +341,7 @@ async fn internal_service_broadcasts_to_same_realm() {
         // Provided on the isolated realm: only the same-realm listener
         // sees it.
         let ctx_provide = ctx
-            .provide_str("foo", Arc::new("isolated foo".to_string()))
+            .provide_named("foo", Arc::new("isolated foo".to_string()))
             .unwrap();
         assert_eq!(ctx_seen.lock().as_slice(), &["isolated foo".to_string()]);
         assert_eq!(

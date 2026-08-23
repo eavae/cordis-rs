@@ -86,7 +86,7 @@ impl Loader {
         // (mirrors `ctx.reflect.provide('loader', this, this[Service.check])`).
         let loader_check = loader.clone();
         drop(
-            ctx.provide_str_with_check(
+            ctx.provide_named_with_check(
                 "loader",
                 loader.clone(),
                 Some(Arc::new(move |_ctx: &Context| loader_check.is_available())),

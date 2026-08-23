@@ -47,7 +47,7 @@ async fn root_construction_provides_four_services() {
     assert!(root.get::<LoggerService>().is_some());
     assert!(root.get::<ReflectService>().is_some());
     assert!(root.get::<RegistryService>().is_some());
-    assert!(root.get_str("events").is_some());
+    assert!(root.get_named("events").is_some());
 }
 
 #[tokio::test]
@@ -55,7 +55,7 @@ async fn get_and_provide_roundtrip() {
     let root = Context::new();
     assert!(root.get::<Foo>().is_none());
     // Missing names resolve to None without panicking.
-    assert!(root.get_str("missing").is_none());
+    assert!(root.get_named("missing").is_none());
 
     let handle = root.provide::<Foo>(Arc::new(Foo { bar: 100 })).unwrap();
     let foo = root.get::<Foo>().expect("foo must be visible");

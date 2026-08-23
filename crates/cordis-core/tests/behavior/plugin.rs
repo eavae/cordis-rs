@@ -564,7 +564,7 @@ async fn plugin_sync_inject_deps_gate_activation() {
         assert_eq!(fiber.state(), FiberState::Pending);
         assert_eq!(started.load(Ordering::SeqCst), 0);
 
-        drop(root.provide_str("database", Arc::new(7_u32)).unwrap());
+        drop(root.provide_named("database", Arc::new(7_u32)).unwrap());
         fiber.wait().await.unwrap();
         assert_eq!(fiber.state(), FiberState::Active);
         assert_eq!(started.load(Ordering::SeqCst), 1);

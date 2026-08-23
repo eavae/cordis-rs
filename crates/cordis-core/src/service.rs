@@ -190,12 +190,12 @@ pub type ApplyFn =
 ///
 /// Services are registered into a [`Context`](crate::Context)'s store under
 /// [`Service::NAME`] and can be retrieved through the typed path
-/// `Context::get::<S>()` or the dynamic path `Context::get_str(name)`.
+/// `Context::get::<S>()` or the dynamic path `Context::get_named(name)`.
 ///
 /// The full service contract (config, check, resolve_config) extends this;
 /// the minimal form only carries the stable service name.
 pub trait Service: Any + Send + Sync {
-    /// Stable service name used for dynamic access (`ctx.get_str(name)`).
+    /// Stable service name used for dynamic access (`ctx.get_named(name)`).
     const NAME: &'static str;
 
     /// Whether the service is currently usable.
@@ -212,7 +212,7 @@ pub trait Service: Any + Send + Sync {
     ///
     /// The [`ShadowContext`](crate::ShadowContext) carries both scopes the
     /// TS proxy provides through `this.ctx`: dependency reads (e.g.
-    /// [`get_str`](crate::ShadowContext::get_str)) resolve through the
+    /// [`get_named`](crate::ShadowContext::get_named)) resolve through the
     /// service's own shadow, while everything else (intercept, fiber,
     /// effects, plugins) follows the caller's context.
     fn invoke(

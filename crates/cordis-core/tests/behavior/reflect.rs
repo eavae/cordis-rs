@@ -35,9 +35,9 @@ async fn access_check() {
                 apply: Arc::new(|ctx: &Context, _config| {
                     // Reserved properties (`prototype`, `constructor`) are
                     // ordinary Rust items; no special handling is needed.
-                    let error = ctx.get_str_strict("bar").unwrap_err();
+                    let error = ctx.get_named_strict("bar").unwrap_err();
                     assert_eq!(error, "cannot get property \"bar\" without inject");
-                    let error = ctx.set_str("bar", Arc::new(0i32)).unwrap_err();
+                    let error = ctx.set_named("bar", Arc::new(0i32)).unwrap_err();
                     assert_eq!(error, "cannot set property \"bar\" without provide");
                     Effect::None
                 }),
@@ -52,7 +52,7 @@ async fn access_check() {
                 name: None,
                 inject: Vec::new(),
                 apply: Arc::new(|ctx: &Context, _config| {
-                    let error = ctx.set_str("foo", Arc::new(0i32)).unwrap_err();
+                    let error = ctx.set_named("foo", Arc::new(0i32)).unwrap_err();
                     assert_eq!(error, "cannot set property \"foo\" without provide");
                     drop(ctx.provide::<Foo>(Arc::new(Foo)).unwrap());
                     let error = ctx.provide::<Foo>(Arc::new(Foo)).unwrap_err();
@@ -60,7 +60,7 @@ async fn access_check() {
                         error.contains("service \"foo\" has been registered at <root>"),
                         "{error}"
                     );
-                    ctx.set_str("foo", Arc::new(1i32)).unwrap();
+                    ctx.set_named("foo", Arc::new(1i32)).unwrap();
                     Effect::None
                 }),
             },
@@ -78,10 +78,10 @@ async fn service_inject_leak() {
         drop(root.provide::<Foo>(Arc::new(Foo)).unwrap());
         let fiber = root.inject(&["foo"], Arc::new(|_ctx, _config| Effect::None));
         fiber.wait().await.unwrap();
-        assert!(fiber.context().get_str_strict("foo").is_ok());
+        assert!(fiber.context().get_named_strict("foo").is_ok());
 
         fiber.dispose().await;
-        let error = fiber.context().get_str_strict("foo").unwrap_err();
+        let error = fiber.context().get_named_strict("foo").unwrap_err();
         assert_eq!(
             error,
             "cannot get required service \"foo\" in inactive context"
@@ -96,12 +96,12 @@ async fn service_injection_and_mixin_get() {
         let root = Context::new();
         drop(root.provide::<Foo>(Arc::new(Foo)).unwrap());
         root.mixin("foo", &[("bar", "foo.bar")]).unwrap();
-        drop(root.provide_str("foo.bar", Arc::new(1i32)).unwrap());
+        drop(root.provide_named("foo.bar", Arc::new(1i32)).unwrap());
 
         // foo is a service, bar is a mixin accessor.
-        assert!(root.get_str("foo").is_some());
+        assert!(root.get_named("foo").is_some());
         assert!(root.resolve_assoc("foo", "bar").is_some());
-        assert!(root.get_str("root").is_none());
+        assert!(root.get_named("root").is_none());
     }
     .await;
 }
@@ -133,7 +133,7 @@ async fn reflect_set_ownership_check() {
                 name: None,
                 inject: Vec::new(),
                 apply: Arc::new(|ctx: &Context, _config| {
-                    drop(ctx.provide_str("foo", Arc::new(1i32)).unwrap());
+                    drop(ctx.provide_named("foo", Arc::new(1i32)).unwrap());
                     Effect::None
                 }),
             },
@@ -142,7 +142,7 @@ async fn reflect_set_ownership_check() {
         provider.wait().await.unwrap();
 
         // A different fiber (root) cannot set the value.
-        let error = root.set_str("foo", Arc::new(2i32)).unwrap_err();
+        let error = root.set_named("foo", Arc::new(2i32)).unwrap_err();
         assert_eq!(
             error, "cannot set property \"foo\" in multiple fibers",
             "ownership must reject cross-fiber writes"
@@ -150,9 +150,12 @@ async fn reflect_set_ownership_check() {
 
         // The owning fiber can update, and the change is broadcast
         // through `internal/service` (the notify path).
-        provider.context().set_str("foo", Arc::new(2i32)).unwrap();
+        provider.context().set_named("foo", Arc::new(2i32)).unwrap();
         assert_eq!(
-            root.get_str("foo").unwrap().downcast_ref::<i32>().copied(),
+            root.get_named("foo")
+                .unwrap()
+                .downcast_ref::<i32>()
+                .copied(),
             Some(2),
             "owning fiber must update the value"
         );
@@ -172,15 +175,18 @@ async fn reflect_set_ownership_check() {
 async fn reflect_get_three_states() {
     async {
         let root = Context::new();
-        drop(root.provide_str("foo", Arc::new(1i32)).unwrap());
+        drop(root.provide_named("foo", Arc::new(1i32)).unwrap());
 
         // Registered + ACTIVE.
         assert_eq!(
-            root.get_str("foo").unwrap().downcast_ref::<i32>().copied(),
+            root.get_named("foo")
+                .unwrap()
+                .downcast_ref::<i32>()
+                .copied(),
             Some(1)
         );
         assert_eq!(
-            root.get_str_non_strict("foo")
+            root.get_named_non_strict("foo")
                 .unwrap()
                 .downcast_ref::<i32>()
                 .copied(),
@@ -188,8 +194,8 @@ async fn reflect_get_three_states() {
         );
 
         // Missing.
-        assert!(root.get_str("nope").is_none());
-        assert!(root.get_str_non_strict("nope").is_none());
+        assert!(root.get_named("nope").is_none());
+        assert!(root.get_named_non_strict("nope").is_none());
 
         // A plugin whose disposal spans several polls keeps the root in a
         // non-ACTIVE state long enough to observe the difference.
@@ -217,8 +223,8 @@ async fn reflect_get_three_states() {
         let mut saw_inactive = false;
         for _ in 0..2000 {
             tokio::task::yield_now().await;
-            let strict = root.get_str("events");
-            let non_strict = root.get_str_non_strict("events");
+            let strict = root.get_named("events");
+            let non_strict = root.get_named_non_strict("events");
             if root.fiber().state() != FiberState::Active {
                 saw_inactive = true;
                 assert!(
@@ -247,17 +253,17 @@ async fn reflect_get_three_states() {
 #[test]
 fn reflect_has_sources() {
     let root = Context::new();
-    assert!(!root.has_str("foo"), "no property yet");
+    assert!(!root.has_named("foo"), "no property yet");
 
-    drop(root.provide_str("foo", Arc::new(1i32)).unwrap());
-    assert!(root.has_str("foo"), "registered service counts");
+    drop(root.provide_named("foo", Arc::new(1i32)).unwrap());
+    assert!(root.has_named("foo"), "registered service counts");
 
     drop(
         root.accessor("bar", Arc::new(|_ctx| Some(Arc::new(2i32))), None)
             .unwrap(),
     );
-    assert!(root.has_str("bar"), "registered accessor counts");
-    assert!(!root.has_str("nope"));
+    assert!(root.has_named("bar"), "registered accessor counts");
+    assert!(!root.has_named("nope"));
 }
 
 /// `accessor(name, { get, set })` forwards reads/writes, rejects conflicts
@@ -309,7 +315,7 @@ async fn reflect_accessor_effect_governance() {
         assert_eq!(cell.load(Ordering::SeqCst), 42);
 
         // Registering an accessor over a same-name service is rejected.
-        drop(root.provide_str("taken", Arc::new(1i32)).unwrap());
+        drop(root.provide_named("taken", Arc::new(1i32)).unwrap());
         let error = root
             .accessor("taken", Arc::new(|_ctx| None), None)
             .unwrap_err();
@@ -332,7 +338,7 @@ fn reflect_service_facade() {
     let root = Context::new();
     let reflect = root.get::<ReflectService>().unwrap();
 
-    drop(root.provide_str("foo", Arc::new(1i32)).unwrap());
+    drop(root.provide_named("foo", Arc::new(1i32)).unwrap());
     assert_eq!(
         reflect
             .get(&root, "foo", true)

@@ -39,7 +39,7 @@ pub fn artifact_dir() -> PathBuf {
 
 /// The cdylib file name for a fixture package, e.g. `cordis-fixture-meta` →
 /// `libcordis_fixture_meta.so` (`.dylib` on macOS, `.dll` on Windows).
-fn artifact_file(package: &str) -> String {
+pub fn artifact_file(package: &str) -> String {
     let stem = package.replace('-', "_");
     if cfg!(target_os = "macos") {
         format!("lib{stem}.dylib")
@@ -48,6 +48,13 @@ fn artifact_file(package: &str) -> String {
     } else {
         format!("lib{stem}.so")
     }
+}
+
+/// Ensures the fixture cdylib for `package` is built and returns its full
+/// path, so tests never need to hardcode platform-specific file names.
+pub fn fixture_path(package: &str) -> PathBuf {
+    ensure_fixtures(&[package]);
+    artifact_dir().join(artifact_file(package))
 }
 
 /// Builds the given fixture packages when their cdylib artifacts are missing

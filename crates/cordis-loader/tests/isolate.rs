@@ -58,7 +58,7 @@ fn setup(loader: &Loader, foo_count: Arc<AtomicU32>, dispose_count: Arc<AtomicU3
                 .unwrap_or("default")
                 .to_string();
             drop(
-                ctx.provide_str("bar", Arc::new(BarValue { value }))
+                ctx.provide_named("bar", Arc::new(BarValue { value }))
                     .unwrap(),
             );
             Effect::None
@@ -241,7 +241,7 @@ async fn realm_global_labels_share() {
         let value = |fiber: &Arc<cordis_core::Fiber>| {
             fiber
                 .context()
-                .get_str("bar")
+                .get_named("bar")
                 .and_then(|value| value.downcast::<BarValue>().ok())
                 .map(|value| value.value.clone())
         };

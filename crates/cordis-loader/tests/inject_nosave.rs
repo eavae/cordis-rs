@@ -67,7 +67,7 @@ async fn entry_inject_keeps_fiber_pending_until_provider() {
             "provider",
             Arc::new(|ctx: &Context, _config| {
                 drop(
-                    ctx.provide_str("slot", Arc::new(()) as Arc<dyn Any + Send + Sync>)
+                    ctx.provide_named("slot", Arc::new(()) as Arc<dyn Any + Send + Sync>)
                         .unwrap(),
                 );
                 Effect::None

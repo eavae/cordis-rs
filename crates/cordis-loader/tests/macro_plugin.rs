@@ -9,14 +9,7 @@ use cordis_loader::{EntryOptions, Loader, PartialEntryOptions, SoPlugin};
 
 fn fixture_path() -> PathBuf {
     // `cargo test` does not emit fixture cdylibs; build them on demand.
-    cordis_fixture_builder::ensure_fixtures(&["cordis-fixture-macro"]);
-    let mut path = cordis_fixture_builder::artifact_dir();
-    #[cfg(target_os = "macos")]
-    let file = "libcordis_fixture_macro.dylib";
-    #[cfg(target_os = "linux")]
-    let file = "libcordis_fixture_macro.so";
-    path.push(file);
-    path
+    cordis_fixture_builder::fixture_path("cordis-fixture-macro")
 }
 
 extern "C" fn log_message(_message: *const std::ffi::c_char) {}
@@ -69,7 +62,7 @@ async fn macro_plugin_validates_config_and_provides() {
 
         let greeting = entry
             .ctx
-            .get_str("greeting")
+            .get_named("greeting")
             .expect("plugin must provide greeting")
             .downcast_ref::<serde_yaml_ng::Value>()
             .cloned()
@@ -110,7 +103,7 @@ async fn macro_plugin_rejected_update_keeps_running_instance() {
         );
         let greeting = entry
             .ctx
-            .get_str("greeting")
+            .get_named("greeting")
             .expect("plugin must provide greeting")
             .downcast_ref::<serde_yaml_ng::Value>()
             .cloned()

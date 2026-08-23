@@ -140,7 +140,7 @@ async fn include_config_refresh() {
                     .and_then(|value| value.as_str())
                     .unwrap_or("default")
                     .to_string();
-                drop(ctx.provide_str("greeting", Arc::new(value)).unwrap());
+                drop(ctx.provide_named("greeting", Arc::new(value)).unwrap());
                 Effect::None
             }),
         );
@@ -186,7 +186,7 @@ async fn include_config_refresh() {
         .await;
         tree.await_tree().await;
         assert_eq!(
-            root.get_str("greeting")
+            root.get_named("greeting")
                 .and_then(|v| v.downcast::<String>().ok())
                 .map(|s| s.to_string())
                 .as_deref(),
@@ -210,7 +210,7 @@ async fn include_config_refresh() {
         )
         .unwrap();
         wait_for(|| {
-            root.get_str("greeting")
+            root.get_named("greeting")
                 .and_then(|v| v.downcast::<String>().ok())
                 .map(|s| s.to_string())
                 .as_deref()
@@ -219,7 +219,7 @@ async fn include_config_refresh() {
         .await;
         watcher.stop();
         assert_eq!(
-            root.get_str("greeting")
+            root.get_named("greeting")
                 .and_then(|v| v.downcast::<String>().ok())
                 .map(|s| s.to_string())
                 .as_deref(),

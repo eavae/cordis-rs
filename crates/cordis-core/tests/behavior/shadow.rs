@@ -18,7 +18,7 @@ use cordis_core::{Context, Effect, FiberState, Plugin, Service, ShadowContext, s
 /// A callable service whose invoke resolves `dep` through the service's own
 /// shadow (mirrors the TS invoke.spec.ts "uses the service shadow for
 /// callable extensions" case). Callables stay manual: the framework builds
-/// the context in [`Context::invoke_str`].
+/// the context in [`Context::invoke_named`].
 #[derive(Debug)]
 struct Callable;
 
@@ -30,9 +30,9 @@ impl Service for Callable {
         ctx: &ShadowContext,
         _init: Option<&Arc<dyn Any + Send + Sync>>,
     ) -> Option<Arc<dyn Any + Send + Sync>> {
-        // `get_str` routes to `own` — the callable's own realm, not the
+        // `get_named` routes to `own` — the callable's own realm, not the
         // caller's (JS: `this.ctx['dependency']` → the service shadow).
-        ctx.get_str("dep")
+        ctx.get_named("dep")
     }
 }
 
@@ -58,7 +58,7 @@ struct Probe;
 #[service]
 impl Probe {
     pub fn dep(&self, ctx: &ShadowContext) -> Option<String> {
-        ctx.get_str("dep")
+        ctx.get_named("dep")
             .and_then(|value| value.downcast_ref::<String>().cloned())
     }
 }
@@ -102,7 +102,7 @@ async fn invoke_uses_service_shadow() {
 
         let root = Context::new();
         drop(
-            root.provide_str("dep", Arc::new("root".to_string()))
+            root.provide_named("dep", Arc::new("root".to_string()))
                 .unwrap(),
         );
 
@@ -111,14 +111,14 @@ async fn invoke_uses_service_shadow() {
         let realm_x = root.isolate("dep", Arc::from("scope-x"));
         drop(
             realm_x
-                .provide_str("dep", Arc::new("x".to_string()))
+                .provide_named("dep", Arc::new("x".to_string()))
                 .unwrap(),
         );
         drop(realm_x.provide::<Callable>(Arc::new(Callable)).unwrap());
         let realm_y = root.isolate("dep", Arc::from("scope-y"));
         drop(
             realm_y
-                .provide_str("dep", Arc::new("y".to_string()))
+                .provide_named("dep", Arc::new("y".to_string()))
                 .unwrap(),
         );
         drop(realm_y.provide::<Outer>(Arc::new(Outer)).unwrap());
@@ -137,7 +137,7 @@ async fn invoke_uses_service_shadow() {
         assert_eq!(
             shadow
                 .ctx
-                .get_str("dep")
+                .get_named("dep")
                 .map_or_else(|| "<none>".to_string(), |value| dep_owned(&value)),
             "x"
         );
@@ -163,14 +163,14 @@ async fn bound_ctx_contract() {
 
         let root = Context::new();
         drop(
-            root.provide_str("dep", Arc::new("root".to_string()))
+            root.provide_named("dep", Arc::new("root".to_string()))
                 .unwrap(),
         );
 
         let ctx_own = root.isolate("dep", Arc::from("own"));
         drop(
             ctx_own
-                .provide_str("dep", Arc::new("own".to_string()))
+                .provide_named("dep", Arc::new("own".to_string()))
                 .unwrap(),
         );
         drop(ctx_own.provide::<Probe>(Arc::new(Probe)).unwrap());
@@ -183,7 +183,7 @@ async fn bound_ctx_contract() {
         assert_eq!(
             shadow
                 .ctx
-                .get_str("dep")
+                .get_named("dep")
                 .and_then(|value| value.downcast_ref::<String>().cloned())
                 .as_deref(),
             Some("own")
@@ -216,7 +216,7 @@ async fn caller_scoped_plugin() {
         let root = Context::new();
         #[derive(Debug)]
         struct Server;
-        drop(root.provide_str("server", Arc::new(Server)).unwrap());
+        drop(root.provide_named("server", Arc::new(Server)).unwrap());
 
         // The loader lives in a scope that cannot see `server`; only the
         // caller's scope can.
@@ -243,7 +243,7 @@ async fn caller_scoped_plugin() {
                     // Mirror the `server instanceof Server` assertion in
                     // shadow.spec.ts: the resolved value must be the
                     // caller scope's Server instance.
-                    if let Some(value) = ctx.get_str("server") {
+                    if let Some(value) = ctx.get_named("server") {
                         resolved.store(value.downcast_ref::<Server>().is_some(), Ordering::SeqCst);
                     }
                     Effect::None
