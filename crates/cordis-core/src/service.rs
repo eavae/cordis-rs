@@ -222,6 +222,18 @@ pub trait Service: Any + Send + Sync {
     ) -> Option<Arc<dyn Any + Send + Sync>> {
         None
     }
+
+    /// Optional JSON representation used by cross-boundary reads (the `.so`
+    /// bridge serializes store values to JSON).
+    ///
+    /// The default returns `None` (not serializable). A service that wants
+    /// to be readable by plugins over the bridge returns a JSON string here;
+    /// [`Context::provide`](crate::Context::provide) attaches the result to
+    /// the store entry, so adding a serializable service type never requires
+    /// changing host serialization code.
+    fn to_json_value(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Marker trait for service config values.

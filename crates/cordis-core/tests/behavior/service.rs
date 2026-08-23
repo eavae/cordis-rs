@@ -594,3 +594,48 @@ async fn service_async_defers_until_dependencies_arrive() {
     }
     .await;
 }
+
+/// The provider-attached serializer travels with the store entry: typed
+/// services opt in through `Service::to_json_value`, untyped values through
+/// `provide_str_with_json`, and `set_str` keeps the serializer on updates.
+#[tokio::test(flavor = "current_thread")]
+async fn attached_serializer_travels_with_value() {
+    async {
+        struct JsonService;
+
+        impl Service for JsonService {
+            const NAME: &'static str = "json-service";
+
+            fn to_json_value(&self) -> Option<String> {
+                Some("{\"ok\":true}".to_string())
+            }
+        }
+
+        let root = Context::new();
+        root.provide(Arc::new(JsonService)).unwrap();
+        let serializer = root.serializer_of("json-service").expect("attached");
+        let value = root.get_str("json-service").unwrap();
+        assert_eq!(serializer(value.as_ref()).as_deref(), Some("{\"ok\":true}"));
+
+        let explicit: cordis_core::ValueSerializer =
+            Arc::new(|raw: &dyn std::any::Any| raw.downcast_ref::<i32>().map(|n| n.to_string()));
+        root.provide_str_with_json("count", Arc::new(1_i32), explicit)
+            .unwrap();
+        assert_eq!(
+            root.serializer_of("count")
+                .and_then(|s| s(root.get_str("count").unwrap().as_ref()))
+                .as_deref(),
+            Some("1")
+        );
+
+        root.set_str("count", Arc::new(2_i32)).unwrap();
+        assert_eq!(
+            root.serializer_of("count")
+                .and_then(|s| s(root.get_str("count").unwrap().as_ref()))
+                .as_deref(),
+            Some("2"),
+            "set_str must preserve the attached serializer"
+        );
+    }
+    .await;
+}

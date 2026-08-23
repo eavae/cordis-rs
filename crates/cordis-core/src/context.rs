@@ -52,6 +52,14 @@ pub type InvokeFn = Arc<
         + Sync,
 >;
 
+/// A serializer that renders a service value as JSON for cross-boundary
+/// reads (e.g. the `.so` bridge).
+///
+/// The serializer is attached to the store entry at provide time, so a new
+/// serializable service type only needs a serializer at the provide site —
+/// host code does not grow a type whitelist for every new value type.
+pub type ValueSerializer = Arc<dyn Fn(&dyn Any) -> Option<String> + Send + Sync>;
+
 /// A registered accessor (`Property.Accessor` in reflect.ts).
 pub struct MixinAccessor {
     /// Resolves the value.
@@ -265,6 +273,9 @@ pub(crate) struct StoreEntry {
     pub(crate) shadow_inner: Arc<ContextInner>,
     pub check: Option<ServiceCheck>,
     pub invoke: Option<InvokeFn>,
+    /// Optional cross-boundary serializer attached by the provider. When
+    /// absent, the bridge falls back to its built-in type serialization.
+    pub to_json: Option<ValueSerializer>,
 }
 
 impl std::fmt::Debug for StoreEntry {
@@ -858,6 +869,7 @@ impl Context {
                     let shadow_inner = entry.shadow_inner.clone();
                     let check = entry.check.clone();
                     let invoke = entry.invoke.clone();
+                    let to_json = entry.to_json.clone();
                     let mut next = (**store).clone();
                     next.by_label.insert(
                         label.clone(),
@@ -868,6 +880,7 @@ impl Context {
                             shadow_inner,
                             check,
                             invoke,
+                            to_json,
                         }),
                     );
                     Ok(Arc::new(next))
@@ -911,7 +924,22 @@ impl Context {
         value: Arc<dyn Any + Send + Sync>,
         check: Option<ServiceCheck>,
     ) -> Result<Arc<EffectHandle>, String> {
-        self.provide_inner_impl(name, value, check, None)
+        self.provide_inner_impl(name, value, check, None, None)
+    }
+
+    /// Registers a service with an explicit cross-boundary serializer.
+    ///
+    /// The serializer travels with the store entry: later reads through the
+    /// `.so` bridge (and [`Context::serializer_of`]) use it, so a new value
+    /// type is supported at the provide site instead of by extending host
+    /// serialization code.
+    pub fn provide_str_with_json(
+        &self,
+        name: &str,
+        value: Arc<dyn Any + Send + Sync>,
+        to_json: ValueSerializer,
+    ) -> Result<Arc<EffectHandle>, String> {
+        self.provide_inner_impl(name, value, None, None, Some(to_json))
     }
 
     fn provide_inner_impl(
@@ -920,6 +948,7 @@ impl Context {
         value: Arc<dyn Any + Send + Sync>,
         check: Option<ServiceCheck>,
         invoke: Option<InvokeFn>,
+        to_json: Option<ValueSerializer>,
     ) -> Result<Arc<EffectHandle>, String> {
         self.fiber.assert_active().map_err(|e| e.message)?;
         {
@@ -957,6 +986,7 @@ impl Context {
                         shadow_inner: ctx.inner.clone(),
                         check: check.clone(),
                         invoke: invoke.clone(),
+                        to_json: to_json.clone(),
                     });
                     // Re-check against the latest snapshot inside the
                     // compare-and-swap loop: a concurrent registration may
@@ -1021,7 +1051,21 @@ impl Context {
                 },
             ) as InvokeFn
         };
-        self.provide_inner_impl(S::NAME, value, Some(check), Some(invoke))
+        let to_json = {
+            Arc::new(move |raw: &dyn Any| raw.downcast_ref::<S>().and_then(|s| s.to_json_value()))
+                as ValueSerializer
+        };
+        self.provide_inner_impl(S::NAME, value, Some(check), Some(invoke), Some(to_json))
+    }
+
+    /// Returns the cross-boundary serializer attached to the service at
+    /// `name`, if any (see [`Context::provide_str_with_json`] and
+    /// [`Service::to_json_value`]).
+    ///
+    /// The lookup is strict (the provider fiber must be `ACTIVE`), mirroring
+    /// [`Context::get_str`].
+    pub fn serializer_of(&self, name: &str) -> Option<ValueSerializer> {
+        self.inner.lookup_strict(name)?.to_json.clone()
     }
 
     /// Invokes a callable service (mirrors `ctx[service](...)`).

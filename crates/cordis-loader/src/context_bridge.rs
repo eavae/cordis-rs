@@ -250,7 +250,13 @@ pub unsafe extern "C" fn host_get(handle: *mut PluginHandle, name: *const c_char
     let Some(value) = ctx.get_str(name) else {
         return std::ptr::null();
     };
-    let Some(json) = value_to_json(&value) else {
+    // The provider-attached serializer wins; values provided without one
+    // (or event arguments) fall back to the built-in type serialization.
+    let json = ctx
+        .serializer_of(name)
+        .and_then(|serializer| serializer(value.as_ref()))
+        .or_else(|| value_to_json(&value));
+    let Some(json) = json else {
         return std::ptr::null();
     };
     set_scratch(handle, json).unwrap_or(std::ptr::null())

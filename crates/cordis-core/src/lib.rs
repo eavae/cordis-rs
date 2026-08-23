@@ -16,6 +16,7 @@ pub mod service;
 
 pub use context::{
     Context, Label, MixinAccessor, MixinGet, MixinSet, ServiceShadow, ShadowContext,
+    ValueSerializer,
 };
 pub use cordis_macros::{inject, service};
 pub use error::{ConfigValidator, ValidationError, ValidationIssue};
