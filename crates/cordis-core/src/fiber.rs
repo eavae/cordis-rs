@@ -201,7 +201,7 @@ impl EffectHandle {
     ///
     /// On task failure the already-collected disposables are cleaned up (the
     /// TS `task?.catch(dispose)` path) and the error is propagated.
-    pub fn wait_task(self: &Arc<Self>) -> BoxFuture<'static, Result<(), BoxError>> {
+    pub fn join(self: &Arc<Self>) -> BoxFuture<'static, Result<(), BoxError>> {
         if !self.has_task.load(Ordering::Acquire) {
             return Box::pin(async { Ok(()) });
         }

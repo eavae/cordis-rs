@@ -361,10 +361,10 @@ async fn fiber_restart_wrapped_fiber() {
     .await;
 }
 
-/// A panicking background task must not hang `wait_task`: the completion
+/// A panicking background task must not hang `join`: the completion
 /// flag has to be set on the error path too.
 #[tokio::test(flavor = "current_thread")]
-async fn wait_task_survives_panicking_background_task() {
+async fn join_survives_panicking_background_task() {
     async {
         let root = Context::new();
         let handle = root
@@ -379,10 +379,10 @@ async fn wait_task_survives_panicking_background_task() {
             )
             .expect("effect");
         let result =
-            tokio::time::timeout(std::time::Duration::from_millis(500), handle.wait_task()).await;
+            tokio::time::timeout(std::time::Duration::from_millis(500), handle.join()).await;
         assert!(
             result.is_ok(),
-            "wait_task must resolve when the background task panics"
+            "join must resolve when the background task panics"
         );
         assert!(
             result.unwrap().is_err(),

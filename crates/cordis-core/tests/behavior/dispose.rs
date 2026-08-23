@@ -559,7 +559,7 @@ async fn effects_async_yield_with_error() {
         };
         tokio::task::yield_now().await;
         assert_eq!(seq.get(), Vec::<i32>::new());
-        let wait_future = handle.wait_task();
+        let wait_future = handle.join();
         timers.advance(100).await;
         let result = wait_future.await;
         assert!(result.is_err());
