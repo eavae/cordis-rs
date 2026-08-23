@@ -60,6 +60,25 @@ pub type InvokeFn = Arc<
 /// host code does not grow a type whitelist for every new value type.
 pub type ValueSerializer = Arc<dyn Fn(&dyn Any) -> Option<String> + Send + Sync>;
 
+/// Optional capabilities attached to a service registration.
+///
+/// Bundles the three optional knobs of a [`Context::provide`] variant so a
+/// registration reads as one value instead of a growing list of `Option`
+/// parameters. The convenience methods ([`Context::provide_str`],
+/// [`Context::provide_str_with_check`], [`Context::provide_str_with_json`])
+/// fill the fields they need; callers that need a combination (e.g. a check
+/// plus a serializer) build one explicitly with
+/// [`Context::provide_str_with_options`].
+#[derive(Clone, Default)]
+pub struct ProvideOptions {
+    /// An availability check (mirrors `Service::check`).
+    pub check: Option<ServiceCheck>,
+    /// A callable-service invocation handler (mirrors `Service.invoke`).
+    pub invoke: Option<InvokeFn>,
+    /// A cross-boundary serializer (see [`ValueSerializer`]).
+    pub to_json: Option<ValueSerializer>,
+}
+
 /// A registered accessor (`Property.Accessor` in reflect.ts).
 pub struct MixinAccessor {
     /// Resolves the value.
@@ -914,7 +933,7 @@ impl Context {
         name: &str,
         value: Arc<dyn Any + Send + Sync>,
     ) -> Result<Arc<EffectHandle>, String> {
-        self.provide_str_with_check(name, value, None)
+        self.provide_str_with_options(name, value, ProvideOptions::default())
     }
 
     /// Registers a service with an explicit availability check.
@@ -924,7 +943,14 @@ impl Context {
         value: Arc<dyn Any + Send + Sync>,
         check: Option<ServiceCheck>,
     ) -> Result<Arc<EffectHandle>, String> {
-        self.provide_inner_impl(name, value, check, None, None)
+        self.provide_str_with_options(
+            name,
+            value,
+            ProvideOptions {
+                check,
+                ..ProvideOptions::default()
+            },
+        )
     }
 
     /// Registers a service with an explicit cross-boundary serializer.
@@ -939,16 +965,29 @@ impl Context {
         value: Arc<dyn Any + Send + Sync>,
         to_json: ValueSerializer,
     ) -> Result<Arc<EffectHandle>, String> {
-        self.provide_inner_impl(name, value, None, None, Some(to_json))
+        self.provide_str_with_options(
+            name,
+            value,
+            ProvideOptions {
+                to_json: Some(to_json),
+                ..ProvideOptions::default()
+            },
+        )
     }
 
-    fn provide_inner_impl(
+    /// Registers a service with explicit capabilities (the shared core of
+    /// every [`Context::provide`] variant).
+    ///
+    /// The duplicate check runs twice: a synchronous pre-check gives the
+    /// caller a `Result::Err` for an already-registered name (mirroring the
+    /// TS property assignment), and the authoritative check inside the
+    /// store's compare-and-swap loop catches a concurrent registration that
+    /// won the race. Both paths report the same message.
+    pub fn provide_str_with_options(
         &self,
         name: &str,
         value: Arc<dyn Any + Send + Sync>,
-        check: Option<ServiceCheck>,
-        invoke: Option<InvokeFn>,
-        to_json: Option<ValueSerializer>,
+        options: ProvideOptions,
     ) -> Result<Arc<EffectHandle>, String> {
         self.fiber.assert_active().map_err(|e| e.message)?;
         {
@@ -961,14 +1000,7 @@ impl Context {
         {
             let store = self.inner.store.load_full();
             if let Some(existing) = store.by_label.get(&label) {
-                return Err(format!(
-                    "service \"{}\" has been registered at <{}>",
-                    existing.name,
-                    existing
-                        .fiber
-                        .upgrade()
-                        .map_or_else(|| "?".to_string(), |f| f.name())
-                ));
+                return Err(Self::registered_message(existing));
             }
         }
 
@@ -984,16 +1016,16 @@ impl Context {
                         value,
                         fiber: Arc::downgrade(&ctx.fiber),
                         shadow_inner: ctx.inner.clone(),
-                        check: check.clone(),
-                        invoke: invoke.clone(),
-                        to_json: to_json.clone(),
+                        check: options.check.clone(),
+                        invoke: options.invoke.clone(),
+                        to_json: options.to_json.clone(),
                     });
                     // Re-check against the latest snapshot inside the
                     // compare-and-swap loop: a concurrent registration may
                     // have won the race since the pre-check above.
                     let result = update_or(&ctx.inner.store, |store| {
-                        if store.by_label.contains_key(&label) {
-                            return Err(format!("service \"{name}\" is already registered"));
+                        if let Some(existing) = store.by_label.get(&label) {
+                            return Err(Self::registered_message(existing));
                         }
                         let mut next = (**store).clone();
                         next.by_label.insert(label.clone(), entry.clone());
@@ -1037,6 +1069,19 @@ impl Context {
         Ok(handle)
     }
 
+    /// The duplicate-registration error reported by both the synchronous
+    /// pre-check and the store's compare-and-swap loop.
+    fn registered_message(existing: &StoreEntry) -> String {
+        format!(
+            "service \"{}\" has been registered at <{}>",
+            existing.name,
+            existing
+                .fiber
+                .upgrade()
+                .map_or_else(|| "?".to_string(), |f| f.name())
+        )
+    }
+
     /// Registers a typed service.
     pub fn provide<S: Service>(&self, value: Arc<S>) -> Result<Arc<EffectHandle>, String> {
         let check = {
@@ -1055,7 +1100,15 @@ impl Context {
             Arc::new(move |raw: &dyn Any| raw.downcast_ref::<S>().and_then(|s| s.to_json_value()))
                 as ValueSerializer
         };
-        self.provide_inner_impl(S::NAME, value, Some(check), Some(invoke), Some(to_json))
+        self.provide_str_with_options(
+            S::NAME,
+            value,
+            ProvideOptions {
+                check: Some(check),
+                invoke: Some(invoke),
+                to_json: Some(to_json),
+            },
+        )
     }
 
     /// Returns the cross-boundary serializer attached to the service at

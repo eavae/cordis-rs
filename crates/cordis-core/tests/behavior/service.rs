@@ -636,6 +636,45 @@ async fn attached_serializer_travels_with_value() {
             Some("2"),
             "set_str must preserve the attached serializer"
         );
+
+        // `provide_str_with_options` composes a check and a serializer in
+        // one registration (the combination no single convenience method
+        // covers).
+        let checked = Arc::new(AtomicU32::new(0));
+        let check = {
+            let checked = checked.clone();
+            Arc::new(move |_ctx: &Context| {
+                checked.store(checked.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
+                true
+            }) as cordis_core::context::ServiceCheck
+        };
+        let to_json: cordis_core::ValueSerializer =
+            Arc::new(|raw: &dyn std::any::Any| raw.downcast_ref::<bool>().map(|b| b.to_string()));
+        root.provide_str_with_options(
+            "checked-json",
+            Arc::new(true),
+            cordis_core::ProvideOptions {
+                check: Some(check),
+                to_json: Some(to_json),
+                ..cordis_core::ProvideOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            root.serializer_of("checked-json")
+                .and_then(|s| s(root.get_str("checked-json").unwrap().as_ref()))
+                .as_deref(),
+            Some("true")
+        );
+        // A dependent fiber's re-check invokes the attached check.
+        let _consumer = root.inject(
+            &["checked-json"],
+            Arc::new(|_ctx: &Context, _config| Effect::None),
+        );
+        assert!(
+            checked.load(Ordering::SeqCst) >= 1,
+            "check must be attached"
+        );
     }
     .await;
 }
