@@ -117,7 +117,9 @@ fn missing_file_error_includes_path() {
     };
     assert!(matches!(error, LoadError::Open { .. }));
     let text = error.to_string();
-    assert!(text.contains(&missing.display().to_string()), "{text}");
+    // `LoadError` renders paths with `{:?}`, which escapes backslashes on
+    // Windows; assert against the same rendering so the check is portable.
+    assert!(text.contains(&format!("{:?}", missing)), "{text}");
 }
 
 /// An unsupported ABI version is rejected with a dedicated error.
