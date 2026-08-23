@@ -178,7 +178,7 @@ pub fn include_plugin() -> Plugin {
                             return Ok(None);
                         };
                         let claimed =
-                            refresh_if_owned(&loader, &subgroup, &config, &ctx, &changed).await;
+                            reload_if_owned(&loader, &subgroup, &config, &ctx, &changed).await;
                         Ok(claimed.then(|| -> Arc<dyn Any + Send + Sync> { Arc::new(()) }))
                     }
                 }),
@@ -266,13 +266,13 @@ async fn mount_include(
     }))));
 }
 
-/// Refreshes this include tree when `filename` is the config file it owns.
+/// Reloads this include tree when `filename` is the config file it owns.
 ///
 /// Returns whether the file was claimed. The include plugin registers this
 /// as its `hmr/config-change` listener, so HMR never needs to know how
 /// config files are owned (config file changes reload the include tree
 /// instead of triggering an HMR).
-async fn refresh_if_owned(
+async fn reload_if_owned(
     loader: &Loader,
     subgroup: &Arc<EntryGroup>,
     config: &IncludeConfig,
