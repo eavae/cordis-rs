@@ -221,23 +221,25 @@ impl Loader {
     }
 
     fn find_entry_for_fiber(&self, fiber: &Arc<Fiber>) -> Option<Arc<Entry>> {
-        self.tree.entries().into_iter().find(|entry| {
-            entry
-                .fiber
-                .lock()
-                .as_ref()
-                .is_some_and(|candidate| Arc::ptr_eq(candidate, fiber))
-        })
+        let parent = fiber.parent.as_ref()?;
+        let state = self.tree.state.load_full();
+        let entry = state.by_ctx.get(&parent.inner_ptr())?;
+        // Only the entry's root fiber matches: child fibers share the parent
+        // context but are not the published root fiber.
+        entry
+            .fiber
+            .lock()
+            .as_ref()
+            .is_some_and(|root| Arc::ptr_eq(root, fiber))
+            .then(|| entry.clone())
     }
 
     /// Finds the entry whose own context is `fiber`'s parent context (the
     /// entry's root fiber; mirrors `fiber.parent[Entry.key]`).
     fn find_entry_for_parent(&self, fiber: &Arc<Fiber>) -> Option<Arc<Entry>> {
         let parent = fiber.parent.as_ref()?;
-        self.tree
-            .entries()
-            .into_iter()
-            .find(|entry| parent.shares_inner(&entry.ctx))
+        let state = self.tree.state.load_full();
+        state.by_ctx.get(&parent.inner_ptr()).cloned()
     }
 
     /// Whether `fiber` is the root fiber of `entry` (mirrors
@@ -398,15 +400,18 @@ impl Loader {
                 let mut parent_of = old.parent_of.clone();
                 let mut groups = old.groups.clone();
                 let mut short_ids = old.short_ids.clone();
+                let mut by_ctx = old.by_ctx.clone();
                 for entry in &local_removed {
                     parent_of.remove(&entry.key);
                     // Drop the removed entry's group node too (if any).
                     groups.remove(&entry.key);
                     short_ids.remove(entry.short_id.as_ref());
+                    by_ctx.remove(&entry.ctx.inner_ptr());
                 }
                 for entry in &created {
                     parent_of.insert(entry.key, group_owner_key(&group));
                     short_ids.insert(entry.short_id.clone(), entry.clone());
+                    by_ctx.insert(entry.ctx.inner_ptr(), entry.clone());
                 }
                 let new_root = rebuild_tree(&old.root, &[change], &mut groups);
                 removed.extend(local_removed);
@@ -421,6 +426,7 @@ impl Loader {
                     parent_of,
                     groups,
                     short_ids,
+                    by_ctx,
                 })
             });
             (updates, created, removed, to_init)

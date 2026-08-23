@@ -115,6 +115,11 @@ pub struct TreeState {
     /// immutable after creation, so this reverse index only changes on
     /// create/remove; moving an entry keeps the same short id.
     pub short_ids: im::HashMap<Arc<str>, Arc<Entry>>,
+    /// Context inner pointer → entry. An entry's root fiber's parent context
+    /// shares its inner, so the loader's fiber→entry lookups are O(1) on
+    /// this index instead of walking the whole tree. The inner is unique per
+    /// entry and stable for its lifetime, so only create/remove touch it.
+    pub by_ctx: im::HashMap<usize, Arc<Entry>>,
 }
 
 impl TreeState {
@@ -131,6 +136,7 @@ impl TreeState {
             parent_of: im::HashMap::new(),
             groups: im::HashMap::unit(0, root),
             short_ids: im::HashMap::new(),
+            by_ctx: im::HashMap::new(),
         }
     }
 
@@ -453,12 +459,15 @@ impl EntryTree {
                 let mut groups = old.groups.clone();
                 let mut short_ids = old.short_ids.clone();
                 short_ids.insert(entry.short_id.clone(), entry.clone());
+                let mut by_ctx = old.by_ctx.clone();
+                by_ctx.insert(entry.ctx.inner_ptr(), entry.clone());
                 let new_root = rebuild_tree(&old.root, &[change], &mut groups);
                 Arc::new(TreeState {
                     root: new_root,
                     parent_of,
                     groups,
                     short_ids,
+                    by_ctx,
                 })
             });
             entry
@@ -564,12 +573,15 @@ impl EntryTree {
             groups.remove(&entry.key);
             let mut short_ids = old.short_ids.clone();
             short_ids.remove(entry.short_id.as_ref());
+            let mut by_ctx = old.by_ctx.clone();
+            by_ctx.remove(&entry.ctx.inner_ptr());
             let new_root = rebuild_tree(&old.root, &[change], &mut groups);
             Arc::new(TreeState {
                 root: new_root,
                 parent_of,
                 groups,
                 short_ids,
+                by_ctx,
             })
         });
         if missing.get() {
@@ -716,12 +728,14 @@ impl EntryTree {
             parent_of.insert(entry.key, group_owner_key(&target));
             let mut groups = old.groups.clone();
             let short_ids = old.short_ids.clone();
+            let by_ctx = old.by_ctx.clone();
             let new_root = rebuild_tree(&old.root, &[source_change, target_change], &mut groups);
             Arc::new(TreeState {
                 root: new_root,
                 parent_of,
                 groups,
                 short_ids,
+                by_ctx,
             })
         });
         if missing.get() {
@@ -950,6 +964,7 @@ impl EntryTree {
             let parent_of = old.parent_of.clone();
             let mut groups = old.groups.clone();
             let short_ids = old.short_ids.clone();
+            let by_ctx = old.by_ctx.clone();
             // Register the new subgroup node under the owning entry's key so
             // chain resolution and `subgroup_of` can reach it.
             groups.insert(entry.key, subgroup.clone());
@@ -959,6 +974,7 @@ impl EntryTree {
                 parent_of,
                 groups,
                 short_ids,
+                by_ctx,
             })
         });
         // `rcu` returns the previous value; reload to get the committed

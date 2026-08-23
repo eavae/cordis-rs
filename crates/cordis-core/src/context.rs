@@ -570,6 +570,14 @@ impl Context {
         Arc::ptr_eq(&self.inner, &other.inner)
     }
 
+    /// A stable identity for this context's state segment. Contexts created
+    /// on top of one another have distinct identities unless they share the
+    /// same inner (`shares_inner`), so the pointer can key reverse indexes
+    /// (the loader maps an entry's own context back to the entry).
+    pub fn inner_ptr(&self) -> usize {
+        Arc::as_ptr(&self.inner) as usize
+    }
+
     /// Resolves the isolate label for `name` along this context's chain.
     pub fn isolate_label(&self, name: &str) -> Option<Label> {
         self.inner.isolate_label(name)
