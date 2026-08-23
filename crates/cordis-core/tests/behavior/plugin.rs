@@ -572,7 +572,7 @@ async fn plugin_sync_inject_deps_gate_activation() {
     .await;
 }
 
-/// `Inject::require_with` per-dependency config lands in the fiber's context
+/// `Inject::require_with_config` per-dependency config lands in the fiber's context
 /// intercept chain, so service resolution inside the plugin sees it.
 #[tokio::test(flavor = "current_thread")]
 async fn plugin_sync_inject_config_reaches_fiber_context() {
@@ -581,7 +581,7 @@ async fn plugin_sync_inject_config_reaches_fiber_context() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let spec = plugin_sync::<Options, _>(
             "intercepted",
-            Inject::new(["logger"]).require_with("logger", "custom".to_string()),
+            Inject::new(["logger"]).require_with_config("logger", "custom".to_string()),
             {
                 let seen = seen.clone();
                 move |ctx: &Context, _config: &Arc<Options>| {

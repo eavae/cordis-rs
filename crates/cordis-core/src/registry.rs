@@ -66,7 +66,7 @@ impl Plugin {
 ///
 /// let inject = Inject::new(["database"])
 ///     .require("cache")
-///     .require_with("logger", 3_u32);
+///     .require_with_config("logger", 3_u32);
 /// assert!(inject.contains("database"));
 /// assert!(inject.contains("logger"));
 /// ```
@@ -105,7 +105,7 @@ impl Inject {
     }
 
     /// Appends a dependency with a per-inject config value.
-    pub fn require_with<T>(mut self, name: impl Into<String>, config: T) -> Self
+    pub fn require_with_config<T>(mut self, name: impl Into<String>, config: T) -> Self
     where
         T: Any + Send + Sync,
     {
@@ -113,16 +113,6 @@ impl Inject {
             name.into(),
             Some(Arc::new(config) as Arc<dyn Any + Send + Sync>),
         ));
-        self
-    }
-
-    /// Appends a dependency with a pre-boxed per-inject config value.
-    pub fn require_with_value(
-        mut self,
-        name: impl Into<String>,
-        config: Arc<dyn Any + Send + Sync>,
-    ) -> Self {
-        self.entries.push((name.into(), Some(config)));
         self
     }
 
