@@ -20,4 +20,7 @@ pub use evaluator::{
 pub use host_runtime::{HostRuntime, host_spawn};
 pub use loader::{Loader, LoaderIntercept, group_plugin};
 pub use plugin_meta::PluginMeta;
-pub use so::{LoadError, SoPlugin, host_vtable, is_plugin_path};
+pub use so::{
+    LoadError, NativePluginLoader, PluginArtifact, PluginLoader, SoPlugin, host_vtable,
+    is_plugin_path,
+};

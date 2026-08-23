@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cordis_core::{Context, PluginSpec};
-use cordis_loader::{Loader, SoPlugin, parse_config};
+use cordis_loader::{Loader, parse_config};
 
 /// CLI options (a subset of the TS `bin.js` surface).
 #[derive(Clone, Debug, Default)]
@@ -233,10 +233,12 @@ pub async fn run(options: &CliOptions) -> anyhow::Result<()> {
         Arc::new(next)
     });
 
-    // Load `.so` plugins from the plugins directory.
-    // Keep the loaded libraries alive for the whole run: their plugin
-    // instances (handles) are referenced by the registered plugins.
-    let _libraries = load_so_plugins(&loader, Path::new(&plugins_dir))?;
+    // Load plugins from the plugins directory through the loader's format
+    // registry. Keep the loaded artifacts alive for the whole run: their
+    // plugin instances (handles) are referenced by the registered plugins.
+    let _libraries = loader
+        .load_plugins_from(Path::new(&plugins_dir), cli_log)
+        .map_err(|error| anyhow::anyhow!(error))?;
 
     // Read the config into the tree and wait for everything to apply.
     loader.read(configs).await;
@@ -281,49 +283,12 @@ pub async fn run(options: &CliOptions) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn load_so_plugins(loader: &Loader, dir: &Path) -> anyhow::Result<Vec<SoPlugin>> {
-    let mut libraries = Vec::new();
-    if !dir.exists() {
-        return Ok(libraries);
-    }
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let is_plugin = path
-            .extension()
-            .is_some_and(|ext| ext == "so" || ext == "dylib");
-        if !is_plugin {
-            continue;
-        }
-        // SAFETY: the plugin is only used while the instance is alive and
-        // never concurrently from two threads.
-        let mut plugin = unsafe { SoPlugin::load(&path) }
-            .map_err(|error| anyhow::anyhow!("cannot load plugin {}: {error}", path.display()))?;
-        extern "C" fn cli_log(message: *const std::ffi::c_char) {
-            // SAFETY: the plugin passes a NUL-terminated string.
-            let text = unsafe { std::ffi::CStr::from_ptr(message) }
-                .to_string_lossy()
-                .into_owned();
-            eprintln!("[plugin] {text}");
-        }
-        // SAFETY: the log callback stays valid for the plugin's lifetime.
-        let handle = unsafe { plugin.create(cli_log) };
-        if handle.is_null() {
-            return Err(anyhow::anyhow!(
-                "plugin create failed for {}",
-                path.display()
-            ));
-        }
-        let name = loader.register_so_plugin(&plugin).map_err(|error| {
-            anyhow::anyhow!("cannot register plugin {}: {error}", path.display())
-        })?;
-        loader
-            .ctx
-            .logger()
-            .info(format!("loaded plugin {name} ({})", path.display()));
-        libraries.push(plugin);
-    }
-    Ok(libraries)
+extern "C" fn cli_log(message: *const std::ffi::c_char) {
+    // SAFETY: the plugin passes a NUL-terminated string.
+    let text = unsafe { std::ffi::CStr::from_ptr(message) }
+        .to_string_lossy()
+        .into_owned();
+    eprintln!("[plugin] {text}");
 }
 
 /// The registered exit signals (SIGINT/SIGTERM on unix, ctrl-c elsewhere).

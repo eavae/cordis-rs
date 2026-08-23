@@ -7,7 +7,10 @@
 use parking_lot::{Mutex, MutexGuard};
 use std::path::PathBuf;
 
-use cordis_loader::{LoadError, SoPlugin, is_plugin_path};
+use cordis_core::Context;
+use cordis_loader::{
+    LoadError, Loader, NativePluginLoader, PluginLoader, SoPlugin, is_plugin_path,
+};
 use cordis_sdk::PLUGIN_API_VERSION;
 use libloading::Library;
 
@@ -185,4 +188,38 @@ fn plugin_name_classification() {
     assert!(is_plugin_path(r"plugins\foo.dll"));
     #[cfg(not(target_os = "windows"))]
     assert!(is_plugin_path("foo.dll"));
+
+    let native = NativePluginLoader;
+    assert!(native.can_load(std::path::Path::new("plugins/foo.so")));
+    assert!(!native.can_load(std::path::Path::new("plugins/foo.wasm")));
+    assert!(!native.can_load(std::path::Path::new("plugins/readme.txt")));
+}
+
+/// `load_plugins_from` scans a directory through the registered loaders,
+/// creates each artifact and registers it by metadata name; non-plugin files
+/// are skipped.
+#[test]
+fn load_plugins_from_scans_and_registers() {
+    let _guard = lock_fixture();
+    let source = fixture_path("cordis_fixture_meta");
+    let dir = std::env::temp_dir().join(format!("cordis-loader-scan-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Keep the native extension so the copied file stays loadable, and add a
+    // non-plugin file that must be ignored.
+    let file_name = source.file_name().unwrap();
+    std::fs::copy(&source, dir.join(file_name)).unwrap();
+    std::fs::write(dir.join("readme.txt"), "not a plugin").unwrap();
+
+    let root = Context::new();
+    let loader = Loader::new(&root);
+    let artifacts = loader.load_plugins_from(&dir, log_message).unwrap();
+    assert_eq!(artifacts.len(), 1, "only the native artifact is loaded");
+    assert!(loader.tree_handle().import("cordis-meta").is_ok());
+    assert!(
+        loader.tree_handle().import("cordis-readme").is_err(),
+        "non-plugin files must not be registered"
+    );
+
+    drop(artifacts);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

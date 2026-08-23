@@ -16,7 +16,7 @@ use crate::entry::{
     current_group_chain, group_owner_key, rebuild_group, rebuild_tree,
 };
 use crate::evaluator::EvalEnv;
-use crate::so::SoPlugin;
+use crate::so::{NativePluginLoader, PluginArtifact, PluginLoader, SoPlugin};
 
 /// The plugin loader service (mirrors `Loader` in loader/index.ts).
 pub struct Loader {
@@ -24,6 +24,10 @@ pub struct Loader {
     pub ctx: Context,
     /// The underlying entry tree.
     pub tree: Arc<EntryTree>,
+    /// Registered artifact loaders, consulted in order by
+    /// [`Loader::load_plugins_from`]. New formats register a
+    /// [`PluginLoader`] here instead of modifying the loader core.
+    pub plugin_loaders: Mutex<Vec<Arc<dyn PluginLoader>>>,
     /// `CORDIS_SHARED` env data (mirrors `loader.envData`).
     pub env_data: serde_json::Value,
     /// The base url exposed to `!expr` as `base_url()` (defaults to the
@@ -60,6 +64,7 @@ impl Loader {
         let loader = Arc::new(Self {
             ctx: ctx.clone(),
             tree,
+            plugin_loaders: Mutex::new(vec![Arc::new(NativePluginLoader)]),
             env_data,
             base_url: Mutex::new(
                 std::env::current_dir()
@@ -90,6 +95,12 @@ impl Loader {
         );
         loader.register_internal_hooks();
         loader
+    }
+
+    /// Registers an additional artifact loader (e.g. for a future `.wasm`
+    /// format). Consulted after the built-in native loader.
+    pub fn register_plugin_loader(&self, loader: Arc<dyn PluginLoader>) {
+        self.plugin_loaders.lock().push(loader);
     }
 
     /// The evaluation environment for `!expr` config expressions: the host
@@ -494,20 +505,32 @@ impl Loader {
     }
 
     /// Registers a loaded `.so` plugin into the tree under its metadata
+    /// name (convenience wrapper over [`Loader::register_plugin_artifact`]).
+    pub fn register_so_plugin(&self, plugin: &SoPlugin) -> Result<String, String> {
+        self.register_plugin_artifact(plugin)
+    }
+
+    /// Registers a loaded plugin artifact into the tree under its metadata
     /// name. The plugin's config validator and apply entry are bridged into
     /// a core [`PluginSpec`]: `plugin_validate_config` runs as the spec's
     /// validator, so a rejected config never creates or restarts a fiber.
-    pub fn register_so_plugin(&self, plugin: &SoPlugin) -> Result<String, String> {
-        let metadata = plugin
+    ///
+    /// Registration works for any [`PluginArtifact`], so a new artifact
+    /// format is supported without modifying the loader.
+    pub fn register_plugin_artifact(
+        &self,
+        artifact: &dyn PluginArtifact,
+    ) -> Result<String, String> {
+        let metadata = artifact
             .metadata()
             .ok_or_else(|| "plugin does not export plugin_meta".to_string())??;
-        let apply_entry = plugin.apply_fn();
-        let handle = plugin
+        let apply_entry = artifact.apply_fn();
+        let handle = artifact
             .handle_ptr()
             .ok_or_else(|| "plugin instance is not created".to_string())?;
         let handle = PluginHandlePtr(handle);
         let name = metadata.name.clone();
-        let validator = plugin.validator().map(|validate| {
+        let validator = artifact.validator().map(|validate| {
             let name_for_error = name.clone();
             let validator: ConfigValidator = Arc::new(move |config| {
                 let config = config
@@ -570,6 +593,43 @@ impl Loader {
             Arc::new(next)
         });
         Ok(name)
+    }
+
+    /// Loads every plugin artifact under `dir` using the registered
+    /// [`PluginLoader`]s, creates each plugin instance and registers it in
+    /// the tree.
+    ///
+    /// The returned artifacts must be kept alive by the caller (they own the
+    /// plugin instances and keep the libraries mapped). `log` is the host
+    /// log callback handed to each plugin's vtable.
+    pub fn load_plugins_from(
+        &self,
+        dir: &std::path::Path,
+        log: extern "C" fn(*const std::ffi::c_char),
+    ) -> Result<Vec<Box<dyn PluginArtifact>>, String> {
+        if !dir.exists() {
+            return Ok(Vec::new());
+        }
+        let loaders = self.plugin_loaders.lock();
+        let mut artifacts = Vec::new();
+        for entry in std::fs::read_dir(dir).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = entry.path();
+            let Some(loader) = loaders.iter().find(|loader| loader.can_load(&path)) else {
+                continue;
+            };
+            // SAFETY: each artifact is only used on the calling thread.
+            let mut artifact = unsafe { loader.load(&path) }.map_err(|error| error.to_string())?;
+            artifact
+                .create(log)
+                .map_err(|error| format!("{error} for {}", path.display()))?;
+            let name = self.register_plugin_artifact(&*artifact)?;
+            self.ctx
+                .logger()
+                .info(format!("loaded plugin {name} ({})", path.display()));
+            artifacts.push(artifact);
+        }
+        Ok(artifacts)
     }
 
     /// The fiber of the entry with the given id (test helper).

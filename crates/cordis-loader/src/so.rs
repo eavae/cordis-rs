@@ -320,3 +320,97 @@ impl Drop for SoPlugin {
 pub fn is_plugin_path(name: &str) -> bool {
     name.ends_with(".so") || name.ends_with(".dylib") || name.ends_with(".dll")
 }
+
+/// A loaded plugin artifact: the format-agnostic surface the loader uses to
+/// register a plugin and build its apply/validate entry points.
+///
+/// New artifact formats (e.g. `.wasm`) implement this trait and provide a
+/// matching [`PluginLoader`]; the loader core then registers them without
+/// modification.
+pub trait PluginArtifact: Send {
+    /// The artifact's file path.
+    fn path(&self) -> &Path;
+
+    /// The plugin metadata, when the artifact exports it.
+    fn metadata(&self) -> Option<Result<PluginMeta, String>>;
+
+    /// The config validator entry, when exported.
+    fn validator(&self) -> Option<ValidateConfig>;
+
+    /// The apply entry, when exported.
+    fn apply_fn(&self) -> Option<ApplyConfig>;
+
+    /// The plugin instance handle (created by [`Self::create`]).
+    fn handle_ptr(&self) -> Option<*mut PluginHandle>;
+
+    /// Creates the plugin instance against the host vtable.
+    ///
+    /// The `log` callback must remain valid for the artifact's lifetime.
+    fn create(&mut self, log: extern "C" fn(*const std::ffi::c_char)) -> Result<(), String>;
+}
+
+impl PluginArtifact for SoPlugin {
+    fn path(&self) -> &Path {
+        self.path()
+    }
+
+    fn metadata(&self) -> Option<Result<PluginMeta, String>> {
+        self.metadata()
+    }
+
+    fn validator(&self) -> Option<ValidateConfig> {
+        self.validator()
+    }
+
+    fn apply_fn(&self) -> Option<ApplyConfig> {
+        self.apply_fn()
+    }
+
+    fn handle_ptr(&self) -> Option<*mut PluginHandle> {
+        self.handle_ptr()
+    }
+
+    fn create(&mut self, log: extern "C" fn(*const std::ffi::c_char)) -> Result<(), String> {
+        // SAFETY: the caller keeps the artifact on one thread (the
+        // `PluginLoader` load contract); the log callback outlives the call.
+        let handle = unsafe { self.create(log) };
+        if handle.is_null() {
+            Err("plugin create returned null".to_string())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Loads plugin artifacts of a particular format.
+///
+/// A loader is format-agnostic to the loader core: `load_dir` asks every
+/// registered loader whether it can handle a path and delegates the actual
+/// open to it, so a new artifact format is a new [`PluginLoader`]
+/// registration instead of a modification to the loader.
+pub trait PluginLoader: Send + Sync {
+    /// Whether `path` plausibly belongs to this loader's format.
+    fn can_load(&self, path: &Path) -> bool;
+
+    /// Loads the artifact at `path`, validating its ABI surface.
+    ///
+    /// # Safety
+    ///
+    /// The returned artifact must only be used from one thread at a time.
+    unsafe fn load(&self, path: &Path) -> Result<Box<dyn PluginArtifact>, LoadError>;
+}
+
+/// The built-in native loader: `.so` / `.dylib` / `.dll` dynamic libraries.
+pub struct NativePluginLoader;
+
+impl PluginLoader for NativePluginLoader {
+    fn can_load(&self, path: &Path) -> bool {
+        is_plugin_path(&path.to_string_lossy())
+    }
+
+    unsafe fn load(&self, path: &Path) -> Result<Box<dyn PluginArtifact>, LoadError> {
+        // SAFETY: the caller upholds the single-thread contract.
+        let plugin = unsafe { SoPlugin::load(path) }?;
+        Ok(Box::new(plugin))
+    }
+}
