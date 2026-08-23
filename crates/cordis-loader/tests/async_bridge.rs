@@ -38,13 +38,7 @@ extern "C" fn log_message(message: *const std::ffi::c_char) {
 }
 
 async fn wait_logged(needle: &str) {
-    for _ in 0..1000 {
-        if LOGGED.lock().iter().any(|line| line.contains(needle)) {
-            return;
-        }
-        tokio::task::yield_now().await;
-    }
-    panic!("log line {needle:?} never appeared: {:?}", LOGGED.lock());
+    wait_logged_timeout(needle, std::time::Duration::from_secs(5)).await;
 }
 
 /// Waits for a log line with real-time tolerance (for wakes that arrive
@@ -203,11 +197,12 @@ async fn ten_thousand_spawns_smoke() {
         let completed: libloading::Symbol<Count> =
             unsafe { library.get(b"plugin_completed") }.unwrap();
         let baseline = unsafe { completed() };
-        for _ in 0..2000 {
-            tokio::task::yield_now().await;
-            if unsafe { completed() } == baseline + 10_000 {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while unsafe { completed() } != baseline + 10_000 {
+            if tokio::time::Instant::now() >= deadline {
                 break;
             }
+            tokio::task::yield_now().await;
         }
         assert_eq!(unsafe { completed() }, baseline + 10_000);
         drop(plugin);

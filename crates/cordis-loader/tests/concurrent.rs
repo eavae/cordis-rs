@@ -556,7 +556,6 @@ async fn remove_vs_settle_and_deferred_init_across_workers() {
         );
     }
     let attempted = attempted.load(Ordering::SeqCst);
-    let disposed = disposed.load(Ordering::SeqCst);
     // Enabled creates always register; the re-enabled entries may or may not
     // win the race against the removal (a fiber registered just before the
     // removal is still applied once, then disposed).
@@ -565,5 +564,16 @@ async fn remove_vs_settle_and_deferred_init_across_workers() {
         "attempted {attempted} must be in [{ROUNDS}, {}]",
         2 * ROUNDS
     );
+    // The final disposal can land a moment after the last settle (the
+    // disposer runs on a worker pool thread); give it bounded real time
+    // before asserting the no-leak invariant.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while disposed.load(Ordering::SeqCst) < attempted {
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let disposed = disposed.load(Ordering::SeqCst);
     assert_eq!(disposed, attempted, "every started fiber is disposed");
 }
