@@ -587,9 +587,8 @@ pub fn format_message(
     let mut args = message.args.clone();
     let format = match args.first() {
         Some(LogValue::Error(_)) => {
-            let stack = match args.remove(0) {
-                LogValue::Error(stack) => stack,
-                _ => unreachable!(),
+            let LogValue::Error(stack) = args.remove(0) else {
+                unreachable!();
             };
             args.insert(0, LogValue::Str(stack));
             "%s".to_string()

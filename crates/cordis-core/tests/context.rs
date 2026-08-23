@@ -69,9 +69,8 @@ async fn get_and_provide_roundtrip() {
 async fn duplicate_provide_reports_error() {
     let root = Context::new();
     drop(root.provide::<Foo>(Arc::new(Foo { bar: 1 })).unwrap());
-    let err = match root.provide::<Foo>(Arc::new(Foo { bar: 2 })) {
-        Ok(_) => panic!("duplicate provide must fail"),
-        Err(err) => err,
+    let Err(err) = root.provide::<Foo>(Arc::new(Foo { bar: 2 })) else {
+        panic!("duplicate provide must fail");
     };
     assert!(err.contains("service \"foo\" has been registered"), "{err}");
 }

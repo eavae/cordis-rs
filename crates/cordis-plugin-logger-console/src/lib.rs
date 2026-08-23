@@ -131,24 +131,21 @@ impl ConsoleExporter {
             l.width + label.chars().count() - message.name.chars().count()
         });
 
-        match self.config.label.as_ref().map(|l| l.align) {
-            Some(Align::Right) => {
-                output.push_str(&pad_start(&label, pad_length));
-                output.push_str(&space);
-                output.push_str(&prefix);
-                output.push_str(&space);
-                indent += self
-                    .config
-                    .label
-                    .as_ref()
-                    .map_or(0, |l| l.width + space.len());
-            }
-            _ => {
-                output.push_str(&prefix);
-                output.push_str(&space);
-                output.push_str(&pad_end(&label, pad_length));
-                output.push_str(&space);
-            }
+        if let Some(Align::Right) = self.config.label.as_ref().map(|l| l.align) {
+            output.push_str(&pad_start(&label, pad_length));
+            output.push_str(&space);
+            output.push_str(&prefix);
+            output.push_str(&space);
+            indent += self
+                .config
+                .label
+                .as_ref()
+                .map_or(0, |l| l.width + space.len());
+        } else {
+            output.push_str(&prefix);
+            output.push_str(&space);
+            output.push_str(&pad_end(&label, pad_length));
+            output.push_str(&space);
         }
 
         // Snapshot the formatter table before rendering: user-supplied

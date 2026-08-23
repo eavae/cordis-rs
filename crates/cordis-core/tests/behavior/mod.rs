@@ -65,29 +65,26 @@ impl Timers {
                     .map(|w| w.deadline)
                     .filter(|deadline| *deadline <= target)
                     .min();
-                match earliest {
-                    Some(deadline) => {
-                        let delta = deadline - state.now_ms;
-                        state.now_ms = deadline;
-                        remaining -= delta;
-                        let mut due = Vec::new();
-                        let mut index = 0;
-                        while index < state.waiters.len() {
-                            if state.waiters[index].deadline <= state.now_ms {
-                                let mut waiter = state.waiters.remove(index);
-                                if let Some(waker) = waiter.waker.take() {
-                                    due.push(waker);
-                                }
-                            } else {
-                                index += 1;
+                if let Some(deadline) = earliest {
+                    let delta = deadline - state.now_ms;
+                    state.now_ms = deadline;
+                    remaining -= delta;
+                    let mut due = Vec::new();
+                    let mut index = 0;
+                    while index < state.waiters.len() {
+                        if state.waiters[index].deadline <= state.now_ms {
+                            let mut waiter = state.waiters.remove(index);
+                            if let Some(waker) = waiter.waker.take() {
+                                due.push(waker);
                             }
+                        } else {
+                            index += 1;
                         }
-                        due
                     }
-                    None => {
-                        state.now_ms = target;
-                        return;
-                    }
+                    due
+                } else {
+                    state.now_ms = target;
+                    return;
                 }
             };
             for waker in due_wakers {

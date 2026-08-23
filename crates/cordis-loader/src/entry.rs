@@ -677,19 +677,13 @@ impl EntryTree {
         let missing = std::cell::Cell::new(false);
         let committed_target = std::cell::RefCell::new(None::<Arc<EntryGroup>>);
         self.state.rcu(|old| {
-            let source_chain = match old.chain_by_key(entry.key) {
-                Some(chain) => chain,
-                None => {
-                    missing.set(true);
-                    return Arc::clone(old);
-                }
+            let Some(source_chain) = old.chain_by_key(entry.key) else {
+                missing.set(true);
+                return Arc::clone(old);
             };
-            let target_chain = match old.resolve_group_chain(parent) {
-                Ok(chain) => chain,
-                Err(_) => {
-                    missing.set(true);
-                    return Arc::clone(old);
-                }
+            let Ok(target_chain) = old.resolve_group_chain(parent) else {
+                missing.set(true);
+                return Arc::clone(old);
             };
             let source = source_chain.last().expect("source chain").clone();
             let target = target_chain.last().expect("target chain").clone();

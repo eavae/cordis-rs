@@ -709,29 +709,24 @@ impl Fiber {
         let names: Vec<String> = self.inject.lock().keys().cloned().collect();
         let mut epoch_str = String::new();
         for name in &names {
-            match self.resolved.lock().get(name) {
-                Some(entry) => match entry.fiber.upgrade().and_then(|fiber| fiber.uid()) {
-                    Some(uid) => {
-                        // Include the resolved realm in the epoch: a provider
-                        // moving between isolate realms must restart its
-                        // dependents (mirrors the TS "change provider" case).
-                        let label = self
-                            .ctx
-                            .isolate_label(name)
-                            .map(|label| label.to_string())
-                            .unwrap_or_default();
-                        let _ = write!(epoch_str, ":{uid}@{label}");
-                    }
-                    None => {
-                        self.set_epoch(Epoch::Inactive);
-                        return;
-                    }
-                },
-                None => {
-                    self.set_epoch(Epoch::Inactive);
-                    return;
-                }
-            }
+            let resolved = self.resolved.lock();
+            let Some(entry) = resolved.get(name) else {
+                self.set_epoch(Epoch::Inactive);
+                return;
+            };
+            let Some(uid) = entry.fiber.upgrade().and_then(|fiber| fiber.uid()) else {
+                self.set_epoch(Epoch::Inactive);
+                return;
+            };
+            // Include the resolved realm in the epoch: a provider
+            // moving between isolate realms must restart its
+            // dependents (mirrors the TS "change provider" case).
+            let label = self
+                .ctx
+                .isolate_label(name)
+                .map(|label| label.to_string())
+                .unwrap_or_default();
+            let _ = write!(epoch_str, ":{uid}@{label}");
         }
         self.set_epoch(Epoch::Active(epoch_str));
     }

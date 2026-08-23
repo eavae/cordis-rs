@@ -1020,6 +1020,7 @@ impl Context {
                         next.by_label.insert(label.clone(), entry.clone());
                         Ok(Arc::new(next))
                     });
+                    #[allow(clippy::single_match_else)]
                     match result {
                         Err(message) => Effect::Error(message.into()),
                         Ok(()) => {

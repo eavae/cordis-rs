@@ -233,14 +233,11 @@ where
 {
     let inject = inject.into_vec();
     let apply: ApplyFn = Arc::new(move |ctx, config| {
-        let typed = match config.clone().downcast::<C>() {
-            Ok(typed) => typed,
-            Err(_) => {
-                return Effect::Error(Box::new(std::io::Error::other(format!(
-                    "expected config of type {}",
-                    std::any::type_name::<C>()
-                ))));
-            }
+        let Ok(typed) = config.clone().downcast::<C>() else {
+            return Effect::Error(Box::new(std::io::Error::other(format!(
+                "expected config of type {}",
+                std::any::type_name::<C>()
+            ))));
         };
         match callback(ctx, &typed) {
             Ok(output) => output.into_effect(),
@@ -270,14 +267,11 @@ where
 {
     let inject = inject.into_vec();
     let apply: ApplyFn = Arc::new(move |ctx, config| {
-        let typed = match config.clone().downcast::<C>() {
-            Ok(typed) => typed,
-            Err(_) => {
-                return Effect::Error(Box::new(std::io::Error::other(format!(
-                    "expected config of type {}",
-                    std::any::type_name::<C>()
-                ))));
-            }
+        let Ok(typed) = config.clone().downcast::<C>() else {
+            return Effect::Error(Box::new(std::io::Error::other(format!(
+                "expected config of type {}",
+                std::any::type_name::<C>()
+            ))));
         };
         let ctx = ctx.clone();
         let future = callback(&ctx, &typed);

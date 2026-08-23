@@ -111,9 +111,8 @@ fn missing_file_error_includes_path() {
     let _guard = lock_fixture();
     let missing = std::env::temp_dir().join("cordis-no-such-plugin.dylib");
     // SAFETY: we never touch the returned error's library.
-    let error = match unsafe { SoPlugin::load(&missing) } {
-        Ok(_) => panic!("loading a missing file must fail"),
-        Err(error) => error,
+    let Err(error) = (unsafe { SoPlugin::load(&missing) }) else {
+        panic!("loading a missing file must fail");
     };
     assert!(matches!(error, LoadError::Open { .. }));
     let text = error.to_string();
@@ -128,9 +127,8 @@ fn version_mismatch_is_rejected() {
     let _guard = lock_fixture();
     let path = fixture_path("cordis_fixture_bad_version");
     // SAFETY: fixture used on one thread.
-    let error = match unsafe { SoPlugin::load(&path) } {
-        Ok(_) => panic!("version mismatch must fail"),
-        Err(error) => error,
+    let Err(error) = (unsafe { SoPlugin::load(&path) }) else {
+        panic!("version mismatch must fail");
     };
     assert!(matches!(
         error,
@@ -155,9 +153,8 @@ fn missing_symbol_is_rejected() {
     let _guard = lock_fixture();
     let path = fixture_path("cordis_fixture_not_a_plugin");
     // SAFETY: fixture used on one thread.
-    let error = match unsafe { SoPlugin::load(&path) } {
-        Ok(_) => panic!("a non-plugin library must fail to load"),
-        Err(error) => error,
+    let Err(error) = (unsafe { SoPlugin::load(&path) }) else {
+        panic!("a non-plugin library must fail to load");
     };
     assert!(matches!(
         error,
