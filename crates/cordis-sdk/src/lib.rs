@@ -77,7 +77,7 @@ pub use cordis_macros::{inject, service};
 pub mod abi;
 pub use abi::{
     ContextBridge, HostVtable, Interval, PLUGIN_API_VERSION, PluginEventCallback, PluginHandle,
-    PluginUnloadCallback, Spawned, sleep, spawn, spawn_blocking, timeout,
+    PluginUnloadCallback, Spawned, TimeoutError, sleep, spawn, spawn_blocking, timeout,
 };
 #[cfg(feature = "abi-exports")]
 pub use abi::{plugin_api_version, plugin_create, plugin_dispose};
@@ -88,56 +88,61 @@ pub use async_ffi::FfiFuture;
 mod tests {
     use super::*;
 
-    extern "C" fn noop_log(_message: *const std::ffi::c_char) {}
+    #[cfg(feature = "abi-exports")]
+    mod host_vtable_stubs {
+        use super::*;
 
-    unsafe extern "C" fn noop_spawn(_data: *mut std::ffi::c_void, _future: FfiFuture<()>) {}
+        pub extern "C" fn noop_log(_message: *const std::ffi::c_char) {}
 
-    extern "C" fn noop_sleep(_data: *mut std::ffi::c_void, _millis: u64) -> FfiFuture<()> {
-        use async_ffi::FutureExt;
-        async {}.into_ffi()
-    }
+        pub unsafe extern "C" fn noop_spawn(_data: *mut std::ffi::c_void, _future: FfiFuture<()>) {}
 
-    unsafe extern "C" fn noop_spawn_blocking(
-        _data: *mut std::ffi::c_void,
-        _work: unsafe extern "C" fn(*mut std::ffi::c_void),
-        _arg: *mut std::ffi::c_void,
-    ) {
-    }
+        pub extern "C" fn noop_sleep(_data: *mut std::ffi::c_void, _millis: u64) -> FfiFuture<()> {
+            use async_ffi::FutureExt;
+            async {}.into_ffi()
+        }
 
-    unsafe extern "C" fn noop_provide(
-        _handle: *mut PluginHandle,
-        _name: *const std::ffi::c_char,
-        _payload: *const std::ffi::c_char,
-    ) -> i32 {
-        0
-    }
+        pub unsafe extern "C" fn noop_spawn_blocking(
+            _data: *mut std::ffi::c_void,
+            _work: unsafe extern "C" fn(*mut std::ffi::c_void),
+            _arg: *mut std::ffi::c_void,
+        ) {
+        }
 
-    unsafe extern "C" fn noop_get(
-        _handle: *mut PluginHandle,
-        _name: *const std::ffi::c_char,
-    ) -> *const std::ffi::c_char {
-        std::ptr::null()
-    }
+        pub unsafe extern "C" fn noop_provide(
+            _handle: *mut PluginHandle,
+            _name: *const std::ffi::c_char,
+            _payload: *const std::ffi::c_char,
+        ) -> i32 {
+            0
+        }
 
-    unsafe extern "C" fn noop_on(
-        _handle: *mut PluginHandle,
-        _event: *const std::ffi::c_char,
-        _callback: super::PluginEventCallback,
-    ) -> *mut std::ffi::c_void {
-        std::ptr::null_mut()
-    }
+        pub unsafe extern "C" fn noop_get(
+            _handle: *mut PluginHandle,
+            _name: *const std::ffi::c_char,
+        ) -> *const std::ffi::c_char {
+            std::ptr::null()
+        }
 
-    unsafe extern "C" fn noop_emit(
-        _handle: *mut PluginHandle,
-        _event: *const std::ffi::c_char,
-        _payload: *const std::ffi::c_char,
-    ) {
-    }
+        pub unsafe extern "C" fn noop_on(
+            _handle: *mut PluginHandle,
+            _event: *const std::ffi::c_char,
+            _callback: super::PluginEventCallback,
+        ) -> *mut std::ffi::c_void {
+            std::ptr::null_mut()
+        }
 
-    unsafe extern "C" fn noop_on_unload(
-        _handle: *mut PluginHandle,
-        _callback: super::PluginUnloadCallback,
-    ) {
+        pub unsafe extern "C" fn noop_emit(
+            _handle: *mut PluginHandle,
+            _event: *const std::ffi::c_char,
+            _payload: *const std::ffi::c_char,
+        ) {
+        }
+
+        pub unsafe extern "C" fn noop_on_unload(
+            _handle: *mut PluginHandle,
+            _callback: super::PluginUnloadCallback,
+        ) {
+        }
     }
 
     #[cfg(feature = "abi-exports")]
@@ -146,15 +151,15 @@ mod tests {
         assert_eq!(plugin_api_version(), PLUGIN_API_VERSION);
         // SAFETY: the vtable is valid for the call.
         let vtable = abi::HostVtable {
-            log: noop_log,
-            spawn: noop_spawn,
-            sleep: noop_sleep,
-            spawn_blocking: noop_spawn_blocking,
-            provide: noop_provide,
-            get: noop_get,
-            on: noop_on,
-            emit: noop_emit,
-            on_unload: noop_on_unload,
+            log: host_vtable_stubs::noop_log,
+            spawn: host_vtable_stubs::noop_spawn,
+            sleep: host_vtable_stubs::noop_sleep,
+            spawn_blocking: host_vtable_stubs::noop_spawn_blocking,
+            provide: host_vtable_stubs::noop_provide,
+            get: host_vtable_stubs::noop_get,
+            on: host_vtable_stubs::noop_on,
+            emit: host_vtable_stubs::noop_emit,
+            on_unload: host_vtable_stubs::noop_on_unload,
             data: std::ptr::null_mut(),
             host_version: PLUGIN_API_VERSION,
         };

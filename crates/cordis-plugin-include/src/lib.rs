@@ -2,6 +2,7 @@
 //!
 //! Port of `@cordisjs/plugin-include`: reads yaml/json config files into an
 //! entry tree and applies patches.
+#![recursion_limit = "256"]
 
 use std::any::Any;
 use std::collections::{HashMap, HashSet};

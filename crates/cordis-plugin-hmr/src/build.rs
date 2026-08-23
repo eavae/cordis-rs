@@ -114,10 +114,10 @@ fn sha256(input: &[u8]) -> String {
     }
     message.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in message.chunks_exact(64) {
+    for chunk in message.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (index, bytes) in chunk.chunks_exact(4).enumerate() {
-            w[index] = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        for (index, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[index] = u32::from_be_bytes(*bytes);
         }
         for index in 16..64 {
             let s0 = w[index - 15].rotate_right(7)

@@ -4,7 +4,9 @@
 use std::future::Future;
 use std::task::{Context as TaskContext, Poll};
 
-use cordis_sdk::{ContextBridge, FfiFuture, HostVtable, PLUGIN_API_VERSION, PluginHandle};
+use cordis_sdk::{
+    ContextBridge, FfiFuture, HostVtable, PLUGIN_API_VERSION, PluginHandle, TimeoutError,
+};
 use parking_lot::Mutex;
 
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -171,5 +173,5 @@ fn bridge_timeout_elapses_when_inner_is_pending() {
         std::time::Duration::from_millis(1),
         std::future::pending::<u32>(),
     ));
-    assert_eq!(result, Err(()));
+    assert_eq!(result, Err(TimeoutError));
 }

@@ -8,7 +8,10 @@ rust-version.workspace = true
 repository.workspace = true
 
 [features]
-default = ["abi-exports"]
+# The SDK crate itself never exports ABI symbols by default: `.so` plugins
+# generate them with `cordis_plugin!`, and enabling `abi-exports` in a
+# workspace build collides with those symbols when linking on Linux.
+default = []
 abi-exports = []
 
 [lints.rust]

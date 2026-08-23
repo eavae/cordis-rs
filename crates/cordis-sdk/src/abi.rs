@@ -520,14 +520,14 @@ where
 
 /// Awaits `future`, timing out after `duration` on the host runtime.
 ///
-/// Returns `Err(())` if the timer elapses first; the inner future is then
-/// dropped (cancelled). Composes the host `sleep` service with the plugin
-/// future — no additional ABI surface.
+/// Returns `Err(TimeoutError)` if the timer elapses first; the inner future
+/// is then dropped (cancelled). Composes the host `sleep` service with the
+/// plugin future — no additional ABI surface.
 pub async fn timeout<F>(
     vtable: &HostVtable,
     duration: std::time::Duration,
     future: F,
-) -> Result<F::Output, ()>
+) -> Result<F::Output, TimeoutError>
 where
     F: std::future::Future,
 {
@@ -539,12 +539,24 @@ where
             return Poll::Ready(Ok(output));
         }
         match timer.as_mut().poll(cx) {
-            Poll::Ready(()) => Poll::Ready(Err(())),
+            Poll::Ready(()) => Poll::Ready(Err(TimeoutError)),
             Poll::Pending => Poll::Pending,
         }
     })
     .await
 }
+
+/// The future did not complete before the timeout elapsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeoutError;
+
+impl std::fmt::Display for TimeoutError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("future timed out")
+    }
+}
+
+impl std::error::Error for TimeoutError {}
 
 /// A periodic timer driven by the host runtime.
 ///
@@ -654,7 +666,7 @@ impl<'a> ContextBridge<'a> {
         &self,
         duration: std::time::Duration,
         future: F,
-    ) -> Result<F::Output, ()>
+    ) -> Result<F::Output, TimeoutError>
     where
         F: std::future::Future,
     {
