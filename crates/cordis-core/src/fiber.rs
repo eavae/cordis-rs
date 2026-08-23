@@ -765,6 +765,18 @@ impl Fiber {
         // arrival). A failing apply re-writes the error below.
         *self.error.lock() = None;
         let target = self.epoch.lock().clone();
+        // A dispose that landed after this reload was scheduled but before
+        // the task started must not run the apply on a dead fiber: the
+        // `target` snapshot above would then compare equal to the
+        // post-dispose `Inactive` epoch, and the disposables collected by
+        // the late apply would never be cleaned up (the dispose chain
+        // already ran on the empty list). Bail out through the unload path
+        // so inertia settles and the fiber is marked disposed.
+        if target == Epoch::Inactive {
+            self.update_state(Some(FiberState::Unloading));
+            self.start_unload();
+            return;
+        }
         let task = {
             let runtime = self.runtime.clone();
             match runtime {
