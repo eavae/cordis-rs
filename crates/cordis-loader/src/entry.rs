@@ -424,7 +424,7 @@ impl EntryTree {
         loop {
             let id = random_hex(8);
             if !self.state.load_full().short_ids.contains_key(id.as_str()) {
-                options.id = id.clone();
+                options.id.clone_from(&id);
                 return id;
             }
         }
@@ -522,7 +522,7 @@ impl EntryTree {
     /// Schedules a deferred init for `entry` unless one is already pending
     /// or running. Used by lifecycle side effects (moves, updates) that must
     /// not register the fiber inline.
-    fn schedule_init(self: &Arc<Self>, entry: &Arc<Entry>) {
+    fn schedule_init(entry: &Arc<Entry>) {
         if entry.init_task.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -846,7 +846,7 @@ impl EntryTree {
                 *entry.fiber.lock() = None;
                 fiber
             } else if entry.fiber.lock().is_none() && entry.options.lock().group != Some(true) {
-                self.schedule_init(&entry);
+                EntryTree::schedule_init(&entry);
                 None
             } else {
                 None
@@ -870,7 +870,7 @@ impl EntryTree {
             && !entry.disabled()
             && entry.options.lock().disabled != Some(true)
         {
-            entry.tree.schedule_init(&entry);
+            EntryTree::schedule_init(&entry);
         }
         Ok(())
     }
@@ -1775,19 +1775,19 @@ impl PartialEntryOptions {
             current.intercept = Some(intercept.clone());
         }
         if let Some(extra) = &self.extra {
-            current.extra = extra.clone();
+            current.extra.clone_from(extra);
         }
     }
 
     /// Overwrites every field in `current`; `None` values clear the current
     /// value (full update, used when missing fields must be removed).
     fn overwrite_into(&self, current: &mut EntryOptions) {
-        current.config = self.config.clone();
+        current.config.clone_from(&self.config);
         current.group = self.group;
         current.disabled = self.disabled;
-        current.inject = self.inject.clone();
-        current.isolate = self.isolate.clone();
-        current.intercept = self.intercept.clone();
+        current.inject.clone_from(&self.inject);
+        current.isolate.clone_from(&self.isolate);
+        current.intercept.clone_from(&self.intercept);
         current.extra = self.extra.clone().unwrap_or_default();
     }
 

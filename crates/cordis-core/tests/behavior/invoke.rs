@@ -45,9 +45,9 @@ impl Service for Foo {
 }
 
 impl Foo {
-    fn extend_with(&self, config: FooConfig) -> Arc<Self> {
+    fn extend_with(&self, config: &FooConfig) -> Arc<Self> {
         Arc::new(Self {
-            config: self.config.merge(&config),
+            config: self.config.merge(config),
         })
     }
 }
@@ -116,7 +116,7 @@ async fn functional_service() {
         let foo1 = ctx1.get::<Foo>().expect("foo");
 
         // Create an extension: the original instance is unchanged.
-        let foo2 = root.get::<Foo>().expect("foo").extend_with(FooConfig {
+        let foo2 = root.get::<Foo>().expect("foo").extend_with(&FooConfig {
             c: Some(3),
             ..Default::default()
         });
@@ -135,7 +135,7 @@ async fn functional_service() {
             }
         );
 
-        let foo3 = foo1.extend_with(FooConfig {
+        let foo3 = foo1.extend_with(&FooConfig {
             d: Some(4),
             ..Default::default()
         });

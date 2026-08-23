@@ -349,12 +349,11 @@ impl LoggerService {
     /// caller's intercept chain and `symbols.caller` picks the logging
     /// service's fiber.
     pub(crate) fn resolve_name(
-        &self,
         intercept: &Context,
         fiber: &Context,
         explicit: Option<&str>,
     ) -> String {
-        let intercept = self.intercept_config(intercept);
+        let intercept = Self::intercept_config(intercept);
         if let Some(name) = intercept.name {
             return name;
         }
@@ -365,7 +364,7 @@ impl LoggerService {
     }
 
     /// Resolves the effective level from the intercept config.
-    pub(crate) fn intercept_config(&self, ctx: &Context) -> LoggerIntercept {
+    pub(crate) fn intercept_config(ctx: &Context) -> LoggerIntercept {
         let mut configs: Vec<Arc<dyn Any + Send + Sync>> = Vec::new();
         let mut layer = Some(ctx.inner.overlay.clone());
         while let Some(current) = layer {
@@ -382,7 +381,7 @@ impl LoggerService {
                 .downcast_ref::<LoggerIntercept>()
                 .expect("logger intercept config type mismatch");
             if config.name.is_some() {
-                result.name = config.name.clone();
+                result.name.clone_from(&config.name);
             }
             if config.level.is_some() {
                 result.level = config.level;
@@ -495,7 +494,7 @@ impl Logger {
         let service = caller
             .get::<LoggerService>()
             .expect("logger service must be present");
-        let name = service.resolve_name(caller, own, explicit);
+        let name = LoggerService::resolve_name(caller, own, explicit);
         Self {
             service,
             ctx: caller.clone(),
@@ -509,9 +508,7 @@ impl Logger {
     pub fn named(&self, name: &str) -> Self {
         let mut logger = self.clone();
         logger.explicit = Some(name.to_string());
-        logger.name = self
-            .service
-            .resolve_name(&self.ctx, &self.fiber_ctx, Some(name));
+        logger.name = LoggerService::resolve_name(&self.ctx, &self.fiber_ctx, Some(name));
         logger
     }
 
@@ -535,8 +532,7 @@ impl Logger {
 
     /// Re-resolves the name from intercepts (used after ctx changes).
     pub fn resolved_name(&self) -> String {
-        self.service
-            .resolve_name(&self.ctx, &self.fiber_ctx, self.explicit.as_deref())
+        LoggerService::resolve_name(&self.ctx, &self.fiber_ctx, self.explicit.as_deref())
     }
 
     /// Logs an error.

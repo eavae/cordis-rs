@@ -243,8 +243,8 @@ impl OverlayLayer {
     ) {
         self.state.rcu(|state| {
             let mut next = (**state).clone();
-            next.isolate = isolate.clone();
-            next.intercept = intercept.clone();
+            next.isolate.clone_from(&isolate);
+            next.intercept.clone_from(&intercept);
             Arc::new(next)
         });
     }
@@ -253,7 +253,7 @@ impl OverlayLayer {
     fn set_parent(&self, parent: Option<Arc<Self>>) {
         self.state.rcu(|state| {
             let mut next = (**state).clone();
-            next.parent = parent.clone();
+            next.parent.clone_from(&parent);
             Arc::new(next)
         });
     }

@@ -152,7 +152,7 @@ impl Loader {
                             if let Some(fiber) = fiber
                                 && !no_save
                                 && let Some(entry) = loader.find_entry_for_fiber(&fiber)
-                                && !loader.fiber_is_root_of(&entry, &fiber)
+                                && !Loader::fiber_is_root_of(&entry, &fiber)
                                 && let Ok(config) =
                                     args[0].clone().downcast::<serde_yaml_ng::Value>()
                             {
@@ -189,7 +189,7 @@ impl Loader {
                             if !no_save
                                 && let Some(fiber) = fiber
                                 && let Some(entry) = loader.find_entry_for_fiber(&fiber)
-                                && !loader.fiber_is_root_of(&entry, &fiber)
+                                && !Loader::fiber_is_root_of(&entry, &fiber)
                             {
                                 loader.show_log("reload", &entry);
                             }
@@ -270,7 +270,7 @@ impl Loader {
     /// Whether `fiber` is the root fiber of `entry` (mirrors
     /// `fiber.parent.fiber?.entry === fiber.entry`: child fibers under the
     /// same entry must not write back to the entry's config).
-    fn fiber_is_root_of(&self, entry: &Arc<Entry>, fiber: &Arc<Fiber>) -> bool {
+    fn fiber_is_root_of(entry: &Arc<Entry>, fiber: &Arc<Fiber>) -> bool {
         let Some(root) = entry.fiber.lock().clone() else {
             return false;
         };
@@ -374,7 +374,7 @@ impl Loader {
                     if options.group == Some(true) {
                         let mut options = options.clone();
                         self.tree.ensure_id(&mut options);
-                        if let Some(existing) = self.find_matching(&group, &options) {
+                        if let Some(existing) = Loader::find_matching(&group, &options) {
                             updates.push((
                                 existing.clone(),
                                 PartialEntryOptions::from_options(&options),
@@ -388,7 +388,7 @@ impl Loader {
                         }
                         continue;
                     }
-                    if let Some(existing) = self.find_matching(&group, options) {
+                    if let Some(existing) = Loader::find_matching(&group, options) {
                         updates
                             .push((existing.clone(), PartialEntryOptions::from_options(options)));
                         next_entries.push(existing);
@@ -478,7 +478,7 @@ impl Loader {
 
     /// Finds an existing entry by id, or by name when the new id is
     /// auto-generated (keeps structure stable across re-reads).
-    fn find_matching(&self, group: &Arc<EntryGroup>, options: &EntryOptions) -> Option<Arc<Entry>> {
+    fn find_matching(group: &Arc<EntryGroup>, options: &EntryOptions) -> Option<Arc<Entry>> {
         group
             .entries
             .iter()

@@ -55,7 +55,7 @@ fn is_shadow_ctx(ty: &Type) -> bool {
     false
 }
 
-fn expand_struct(input: DeriveInput) -> TokenStream2 {
+fn expand_struct(input: &DeriveInput) -> TokenStream2 {
     let name = &input.ident;
     let vis = &input.vis;
     let snake = to_snake_case(name);
@@ -239,7 +239,7 @@ fn build_forwarder(method: &syn::ImplItemFn) -> Option<TokenStream2> {
     })
 }
 
-fn expand_impl(input: ItemImpl) -> TokenStream2 {
+fn expand_impl(input: &ItemImpl) -> TokenStream2 {
     // Trait impls (e.g. `impl Debug for Foo`) are left untouched.
     if input.trait_.is_some() {
         return quote!(#input);
@@ -290,10 +290,10 @@ pub fn service(_attr: TokenStream, item: TokenStream) -> TokenStream {
             ))
             .into();
         }
-        return expand_struct(input).into();
+        return expand_struct(&input).into();
     }
     if let Ok(input) = parse2::<ItemImpl>(item.into()) {
-        return expand_impl(input).into();
+        return expand_impl(&input).into();
     }
     quote!(compile_error!(
         "#[service] only supports structs and inherent impls"
