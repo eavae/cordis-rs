@@ -58,16 +58,13 @@ pub fn build_manifest(
         let bytes = std::fs::read(&path)
             .map_err(|error| format!("cannot read artifact {}: {error}", path.display()))?;
         let hash = content_hash(&bytes);
-        let extension = Path::new(&target.artifact)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or("so");
+        let artifact = artifact_file_name(&target.name, &hash, &target.artifact);
         entries.insert(
             target.name.clone(),
             ManifestEntry {
                 name: target.name.clone(),
                 hash: hash.clone(),
-                artifact: format!("{}@{hash}.{extension}", target.name),
+                artifact,
                 deps: target.deps.clone(),
             },
         );
@@ -75,16 +72,21 @@ pub fn build_manifest(
     Ok(entries.into_values().collect())
 }
 
-/// The planned artifact name for a target (`name@hash.ext`).
-pub fn planned_artifact(target: &BuildTarget, artifact_dir: &Path) -> Result<String, String> {
+/// The final artifact name for a target (`name@hash.ext`).
+pub fn get_artifact_name(target: &BuildTarget, artifact_dir: &Path) -> Result<String, String> {
     let bytes = std::fs::read(artifact_dir.join(&target.artifact))
         .map_err(|error| format!("cannot read artifact: {error}"))?;
     let hash = content_hash(&bytes);
-    let extension = Path::new(&target.artifact)
+    Ok(artifact_file_name(&target.name, &hash, &target.artifact))
+}
+
+/// The content-addressed file name (`name@hash.ext`) for an artifact path.
+fn artifact_file_name(name: &str, hash: &str, artifact_path: &str) -> String {
+    let extension = Path::new(artifact_path)
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or("so");
-    Ok(format!("{}@{hash}.{extension}", target.name))
+    format!("{name}@{hash}.{extension}")
 }
 
 /// A tiny SHA-256 implementation (FIPS 180-4) so the build module has no

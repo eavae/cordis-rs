@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use cordis_plugin_hmr::build::{BuildTarget, build_manifest, content_hash, planned_artifact};
+use cordis_plugin_hmr::build::{BuildTarget, build_manifest, content_hash, get_artifact_name};
 use cordis_plugin_hmr::{ConfigError, HmrConfig, validate_config};
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -37,7 +37,7 @@ fn artifact_name_is_content_addressed() {
         deps: vec!["cordis-core".to_string()],
         artifact: artifact.to_string(),
     };
-    let name = planned_artifact(&target, &dir).unwrap();
+    let name = get_artifact_name(&target, &dir).unwrap();
     let extension = if cfg!(target_os = "macos") {
         "dylib"
     } else {
