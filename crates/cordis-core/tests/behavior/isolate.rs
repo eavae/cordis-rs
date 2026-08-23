@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use cordis_core::{
-    Context, Effect, EventFilter, EventOptions, Plugin, Service, event_listener, sync_disposer,
+    Context, Effect, EventFilter, EventOptions, Plugin, Service, sync_disposer, sync_listener,
 };
 
 #[derive(Debug)]
@@ -168,7 +168,7 @@ async fn isolation_isolated_event() {
         drop(
             root.on(
                 "custom-event",
-                event_listener({
+                sync_listener({
                     let outer = outer.clone();
                     move |_| outer.store(outer.load(Ordering::SeqCst) + 1, Ordering::SeqCst)
                 }),
@@ -179,7 +179,7 @@ async fn isolation_isolated_event() {
         drop(
             ctx.on(
                 "custom-event",
-                event_listener({
+                sync_listener({
                     let inner = inner.clone();
                     move |_| inner.store(inner.load(Ordering::SeqCst) + 1, Ordering::SeqCst)
                 }),

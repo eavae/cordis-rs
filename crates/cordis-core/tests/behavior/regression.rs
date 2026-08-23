@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use cordis_core::{
-    Context, Effect, EventOptions, LoggerLevel, Plugin, Service, SimpleExporter, event_listener,
-    sync_disposer,
+    Context, Effect, EventOptions, LoggerLevel, Plugin, Service, SimpleExporter, sync_disposer,
+    sync_listener,
 };
 
 #[derive(Debug)]
@@ -67,7 +67,7 @@ async fn core_integration_scenario() {
         drop(
             root.on(
                 "tick",
-                event_listener({
+                sync_listener({
                     let event_hits = event_hits.clone();
                     move |_| {
                         event_hits.store(event_hits.load(Ordering::SeqCst) + 1, Ordering::SeqCst)
@@ -143,7 +143,7 @@ async fn nested_lifecycle_leaves_no_trace() {
                 inject: Vec::new(),
                 apply: Arc::new(|ctx: &Context, _config| {
                     drop(
-                        ctx.on("evt", event_listener(|_| {}), EventOptions::default())
+                        ctx.on("evt", sync_listener(|_| {}), EventOptions::default())
                             .unwrap(),
                     );
                     let _ = ctx.plugin(

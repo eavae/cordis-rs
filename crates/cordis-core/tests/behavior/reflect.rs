@@ -7,7 +7,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use cordis_core::{Context, Effect, FiberState, Plugin, ReflectService, Service, event_callback};
+use cordis_core::{Context, Effect, FiberState, Plugin, ReflectService, Service, sync_callback};
 
 #[derive(Debug)]
 struct Foo;
@@ -117,7 +117,7 @@ async fn reflect_set_ownership_check() {
         drop(
             root.on(
                 "internal/service",
-                event_callback(move |args: &[Arc<dyn Any + Send + Sync>]| {
+                sync_callback(move |args: &[Arc<dyn Any + Send + Sync>]| {
                     let name = args[0].downcast_ref::<String>().unwrap().clone();
                     let value = args[1].downcast_ref::<i32>().copied().unwrap_or_default();
                     updates.lock().push(format!("{name}={value}"));

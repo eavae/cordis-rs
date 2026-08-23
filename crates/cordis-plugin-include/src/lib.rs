@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cordis_core::{Context, Effect, EventOptions, Plugin, event_listener_async, sync_disposer};
+use cordis_core::{Context, Effect, EventOptions, Plugin, async_callback, sync_disposer};
 use cordis_loader::{
     EntryGroup, EntryOptions, IsolateValue, Loader, atomic_write, parse_config, serialize_config,
 };
@@ -163,7 +163,7 @@ pub fn include_plugin() -> Plugin {
             let handler_ctx = entry.ctx.clone();
             ctx.on(
                 "hmr/config-change",
-                event_listener_async(move |args, _next| {
+                async_callback(move |args, _next| {
                     let changed = args
                         .first()
                         .and_then(|arg| arg.downcast_ref::<PathBuf>())

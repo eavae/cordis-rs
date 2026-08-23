@@ -9,7 +9,7 @@ use std::task::{Context as TaskContext, Poll};
 
 use cordis_core::{
     AsyncDisposerStream, Context, Effect, EffectItem, EffectMeta, EventOptions, LoggerService,
-    Plugin, async_disposer, event_listener, sync_disposer,
+    Plugin, async_disposer, sync_disposer, sync_listener,
 };
 
 use super::Timers;
@@ -178,7 +178,7 @@ async fn effects_yield_dispose() {
         let on_effect = root
             .on(
                 "custom-event",
-                event_listener(|_| {}),
+                sync_listener(|_| {}),
                 EventOptions::default(),
             )
             .unwrap();
@@ -187,7 +187,7 @@ async fn effects_yield_dispose() {
             let on_effect = root
                 .on(
                     "custom-event",
-                    event_listener(|_| {}),
+                    sync_listener(|_| {}),
                     EventOptions::default(),
                 )
                 .unwrap();
@@ -228,7 +228,7 @@ async fn effects_yield_dispose() {
         drop(
             root.on(
                 "custom-event",
-                event_listener(|_| {}),
+                sync_listener(|_| {}),
                 EventOptions::default(),
             )
             .unwrap(),

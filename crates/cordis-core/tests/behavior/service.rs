@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::task::{Poll, Waker};
 
 use cordis_core::{
-    Context, Effect, EventOptions, FiberState, Inject, Plugin, Service, ShadowContext,
-    event_listener, service, service_async, service_sync, sync_disposer,
+    Context, Effect, EventOptions, FiberState, Inject, Plugin, Service, ShadowContext, service,
+    service_async, service_sync, sync_disposer, sync_listener,
 };
 
 /// A manually completed future used to block a service `init`.
@@ -532,7 +532,7 @@ async fn service_events_during_init() {
         drop(
             root.on(
                 "custom-event",
-                event_listener(move |_| gate.fire()),
+                sync_listener(move |_| gate.fire()),
                 EventOptions::default(),
             )
             .unwrap(),

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use cordis_core::{
     Context, Effect, EventCallback, EventFilter, EventOptions, ListenerFilter, ParallelError,
-    Plugin, WaterfallNext, event_callback, event_listener, event_listener_async,
+    Plugin, WaterfallNext, async_callback, sync_callback, sync_listener,
 };
 
 #[derive(Clone)]
@@ -48,9 +48,7 @@ async fn events_ctx_on() {
         let count = count.clone();
         root.on(
             "event",
-            event_listener(move |_| {
-                count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)
-            }),
+            sync_listener(move |_| count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)),
             EventOptions::default(),
         )
         .unwrap()
@@ -72,9 +70,7 @@ async fn events_ctx_once() {
         let count = count.clone();
         root.once(
             "event",
-            event_listener(move |_| {
-                count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)
-            }),
+            sync_listener(move |_| count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)),
             EventOptions::default(),
         )
         .unwrap()
@@ -96,9 +92,7 @@ async fn events_ctx_parallel() {
         let count = count.clone();
         root.on_filtered(
             "event",
-            event_listener(move |_| {
-                count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)
-            }),
+            sync_listener(move |_| count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)),
             EventOptions::default(),
             flag_filter(true),
         )
@@ -120,13 +114,13 @@ async fn events_ctx_parallel() {
     // aggregated (mirrors `AggregateError`).
     root.on(
         "event",
-        event_callback(|_| Err(Box::new(std::io::Error::other("async")))),
+        sync_callback(|_| Err(Box::new(std::io::Error::other("async")))),
         EventOptions::default(),
     )
     .unwrap();
     root.on(
         "event",
-        event_callback(|_| Err(Box::new(std::io::Error::other("test")))),
+        sync_callback(|_| Err(Box::new(std::io::Error::other("test")))),
         EventOptions::default(),
     )
     .unwrap();
@@ -151,9 +145,7 @@ async fn events_ctx_emit() {
         let count = count.clone();
         root.on_filtered(
             "event",
-            event_listener(move |_| {
-                count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)
-            }),
+            sync_listener(move |_| count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)),
             EventOptions::default(),
             flag_filter(true),
         )
@@ -171,7 +163,7 @@ async fn events_ctx_emit() {
 
     root.on(
         "event",
-        event_callback(|_| Err(Box::new(std::io::Error::other("test")))),
+        sync_callback(|_| Err(Box::new(std::io::Error::other("test")))),
         EventOptions::default(),
     )
     .unwrap();
@@ -191,9 +183,7 @@ async fn events_ctx_serial() {
         let count = count.clone();
         root.on_filtered(
             "event",
-            event_listener(move |_| {
-                count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)
-            }),
+            sync_listener(move |_| count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)),
             EventOptions::default(),
             flag_filter(true),
         )
@@ -213,7 +203,7 @@ async fn events_ctx_serial() {
 
     root.on(
         "event",
-        event_callback(|_| Err(Box::new(std::io::Error::other("message")))),
+        sync_callback(|_| Err(Box::new(std::io::Error::other("message")))),
         EventOptions::default(),
     )
     .unwrap();
@@ -228,9 +218,7 @@ async fn events_ctx_bail() {
         let count = count.clone();
         root.on_filtered(
             "event",
-            event_listener(move |_| {
-                count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)
-            }),
+            sync_listener(move |_| count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst)),
             EventOptions::default(),
             flag_filter(true),
         )
@@ -248,7 +236,7 @@ async fn events_ctx_bail() {
 
     root.on(
         "event",
-        event_callback(|_| Err(Box::new(std::io::Error::other("message")))),
+        sync_callback(|_| Err(Box::new(std::io::Error::other("message")))),
         EventOptions::default(),
     )
     .unwrap();
@@ -263,7 +251,7 @@ async fn events_ctx_parallel_async_fan_out() {
         let log = log.clone();
         root.on(
             "async-event",
-            event_listener_async(move |_args, _next| {
+            async_callback(move |_args, _next| {
                 let log = log.clone();
                 async move {
                     log.lock().push(format!("start-{index}"));
@@ -293,7 +281,7 @@ async fn events_ctx_parallel_async_aggregates_errors() {
         let settled = settled.clone();
         root.on(
             "async-errors",
-            event_listener_async(move |_args, _next| {
+            async_callback(move |_args, _next| {
                 let settled = settled.clone();
                 async move {
                     tokio::task::yield_now().await;
@@ -309,7 +297,7 @@ async fn events_ctx_parallel_async_aggregates_errors() {
     }
     root.on(
         "async-errors",
-        event_listener_async(|_args, _next| async move {
+        async_callback(|_args, _next| async move {
             tokio::task::yield_now().await;
             Err(Box::<dyn Error + Send + Sync>::from(std::io::Error::other(
                 "test",
@@ -344,7 +332,7 @@ async fn events_ctx_serial_async_short_circuits_in_order() {
         let log = log.clone();
         root.on(
             "async-serial",
-            event_listener_async(move |_args, _next| {
+            async_callback(move |_args, _next| {
                 let log = log.clone();
                 async move {
                     log.lock().push("one-start".to_string());
@@ -361,7 +349,7 @@ async fn events_ctx_serial_async_short_circuits_in_order() {
         let log = log.clone();
         root.on(
             "async-serial",
-            event_listener_async(move |_args, _next| {
+            async_callback(move |_args, _next| {
                 let log = log.clone();
                 async move {
                     log.lock().push("two-start".to_string());
@@ -379,7 +367,7 @@ async fn events_ctx_serial_async_short_circuits_in_order() {
         let log = log.clone();
         root.on(
             "async-serial",
-            event_listener_async(move |_args, _next| {
+            async_callback(move |_args, _next| {
                 let log = log.clone();
                 async move {
                     log.lock().push("three".to_string());
@@ -415,7 +403,7 @@ async fn events_ctx_emit_async_continues_in_background() {
             let done = done.clone();
             root.on(
                 "async-emit",
-                event_listener_async(move |_args, _next| {
+                async_callback(move |_args, _next| {
                     let done = done.clone();
                     async move {
                         tokio::task::yield_now().await;
@@ -453,7 +441,7 @@ async fn events_ctx_emit_async_error_is_not_propagated() {
         let root = Context::new();
         root.on(
             "async-emit-error",
-            event_listener_async(|_args, _next| async move {
+            async_callback(|_args, _next| async move {
                 tokio::task::yield_now().await;
                 Err(Box::<dyn Error + Send + Sync>::from(std::io::Error::other(
                     "late failure",
@@ -476,7 +464,7 @@ async fn events_ctx_bail_rejects_async_listeners() {
     let root = Context::new();
     root.on(
         "async-bail",
-        event_listener_async(|_args, _next| async move {
+        async_callback(|_args, _next| async move {
             tokio::task::yield_now().await;
             Ok(None)
         }),
@@ -501,7 +489,7 @@ async fn events_ctx_once_async() {
         let count = count.clone();
         root.once(
             "async-once",
-            event_listener_async(move |_args, _next| {
+            async_callback(move |_args, _next| {
                 let count = count.clone();
                 async move {
                     count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
@@ -520,7 +508,7 @@ async fn events_ctx_once_async() {
 }
 
 fn waterfall_step() -> EventCallback {
-    event_listener_async(|args, next| async move {
+    async_callback(|args, next| async move {
         let value = args[0].downcast_ref::<i64>().expect("value");
         let next = next.expect("next");
         let binding = next.next().await.expect("next result").expect("next value");
@@ -531,7 +519,7 @@ fn waterfall_step() -> EventCallback {
 }
 
 fn waterfall_stop() -> EventCallback {
-    event_listener_async(|args, _next| async move {
+    async_callback(|args, _next| async move {
         let value = args[0].downcast_ref::<i64>().expect("value");
         let result: Option<Arc<dyn Any + Send + Sync>> = Some(Arc::new(*value));
         Ok(result)
@@ -590,7 +578,7 @@ async fn events_ctx_waterfall_filter() {
         let count = count.clone();
         root.on_filtered(
             "test/waterfall-filter",
-            event_listener_async(move |args, _next| {
+            async_callback(move |args, _next| {
                 let count = count.clone();
                 async move {
                     count.store(count.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
@@ -656,7 +644,7 @@ async fn events_ctx_waterfall_async_chain() {
     // harness's waterfall listeners, which `await next()`).
     root.on(
         "async-waterfall",
-        event_listener_async(|args, next| async move {
+        async_callback(|args, next| async move {
             let input = args[0].downcast_ref::<String>().unwrap().clone();
             let next = next.expect("next");
             let downstream = next.next().await.expect("next result").expect("next value");
@@ -672,7 +660,7 @@ async fn events_ctx_waterfall_async_chain() {
     // Listener 2 short-circuits without calling `next` for blocked input.
     root.on(
         "async-waterfall",
-        event_listener_async(|args, next| async move {
+        async_callback(|args, next| async move {
             let input = args[0].downcast_ref::<String>().unwrap().clone();
             let next = next.expect("next");
             if input.contains("blocked") {
@@ -741,7 +729,7 @@ async fn internal_update_hook() {
             .context()
             .on(
                 "internal/update",
-                event_listener_async(move |args, next| {
+                async_callback(move |args, next| {
                     let hook_seen = hook_seen.clone();
                     async move {
                         let config = args[0].downcast_ref::<Config>().expect("config").value;
@@ -790,7 +778,7 @@ async fn once_survives_earlier_bail() {
         let hits = Arc::new(AtomicU32::new(0));
         root.once(
             "stop",
-            event_listener({
+            sync_listener({
                 let hits = hits.clone();
                 move |_| {
                     hits.store(hits.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
@@ -843,7 +831,7 @@ async fn filter_may_reenter_events_api() {
         let other_hits = Arc::new(AtomicU32::new(0));
         root.on(
             "other",
-            event_listener({
+            sync_listener({
                 let other_hits = other_hits.clone();
                 move |_| {
                     other_hits.store(other_hits.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
@@ -858,7 +846,7 @@ async fn filter_may_reenter_events_api() {
             root: root.clone(),
             reentered: reentered.clone(),
         };
-        root.on("reentry", event_listener(|_| {}), EventOptions::default())
+        root.on("reentry", sync_listener(|_| {}), EventOptions::default())
             .unwrap();
 
         root.parallel("reentry", &[], Some(&filter)).await.unwrap();

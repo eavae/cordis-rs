@@ -54,7 +54,7 @@ pub type EventCallback = Arc<
 /// returned future is polled. A synchronous listener cannot await `next`,
 /// so it never forwards a waterfall chain; it terminates the chain by
 /// returning its result.
-pub fn event_listener<F>(f: F) -> EventCallback
+pub fn sync_listener<F>(f: F) -> EventCallback
 where
     F: Fn(&[Arc<dyn Any + Send + Sync>]) + Send + Sync + 'static,
 {
@@ -78,7 +78,7 @@ where
 /// listener runs to completion on the first poll, so `emit` and `bail` can
 /// consume its result without awaiting. A synchronous listener cannot await
 /// `next`, so it never forwards a waterfall chain.
-pub fn event_callback<F>(f: F) -> EventCallback
+pub fn sync_callback<F>(f: F) -> EventCallback
 where
     F: Fn(&[Arc<dyn Any + Send + Sync>]) -> Result<Option<Arc<dyn Any + Send + Sync>>, BoxError>
         + Send
@@ -101,7 +101,7 @@ where
 /// the dispatch mode (e.g. `join_all` in `parallel`, sequential awaits in
 /// `serial`). The listener receives the payload plus, in waterfall dispatch,
 /// a single-use `next` handle; other modes pass `None`.
-pub fn event_listener_async<F, Fut>(f: F) -> EventCallback
+pub fn async_callback<F, Fut>(f: F) -> EventCallback
 where
     F: Fn(Vec<Arc<dyn Any + Send + Sync>>, Option<WaterfallNext>) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Option<Arc<dyn Any + Send + Sync>>, BoxError>> + Send + 'static,

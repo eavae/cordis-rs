@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use cordis_core::{
     Context, Effect, EventOptions, FiberState, Inject, Plugin, PluginOutput, RegistryService,
-    event_listener, plugin_async, plugin_sync, sync_disposer,
+    plugin_async, plugin_sync, sync_disposer, sync_listener,
 };
 
 #[derive(Debug)]
@@ -121,7 +121,7 @@ async fn inactive_context() {
                         assert!(
                             ctx.on(
                                 "custom-event",
-                                event_listener(|_| {}),
+                                sync_listener(|_| {}),
                                 EventOptions::default(),
                             )
                             .is_err(),
@@ -229,7 +229,7 @@ async fn nested_plugins() {
         drop(
             root.on(
                 "custom-event",
-                event_listener(listener),
+                sync_listener(listener),
                 EventOptions::default(),
             )
             .unwrap(),
@@ -247,7 +247,7 @@ async fn nested_plugins() {
                 drop(
                     ctx.on(
                         "custom-event",
-                        event_listener(move |_| {
+                        sync_listener(move |_| {
                             callback_hit
                                 .store(callback_hit.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
                         }),
@@ -267,7 +267,7 @@ async fn nested_plugins() {
                 drop(
                     ctx.on(
                         "custom-event",
-                        event_listener(move |_| {
+                        sync_listener(move |_| {
                             callback_hit
                                 .store(callback_hit.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
                         }),
@@ -288,7 +288,7 @@ async fn nested_plugins() {
                 drop(
                     ctx.on(
                         "custom-event",
-                        event_listener(move |_| {
+                        sync_listener(move |_| {
                             callback_hit
                                 .store(callback_hit.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
                         }),
@@ -334,7 +334,7 @@ async fn compare_snapshot_after_registry_delete() {
         drop(
             root.on(
                 "custom-event",
-                event_listener({
+                sync_listener({
                     let callback_hit = callback_hit.clone();
                     move |_| {
                         callback_hit
@@ -356,7 +356,7 @@ async fn compare_snapshot_after_registry_delete() {
                     drop(
                         ctx.on(
                             "custom-event",
-                            event_listener(move |_| {
+                            sync_listener(move |_| {
                                 callback_hit.store(
                                     callback_hit.load(Ordering::SeqCst) + 1,
                                     Ordering::SeqCst,

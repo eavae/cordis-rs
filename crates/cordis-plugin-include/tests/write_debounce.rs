@@ -5,7 +5,7 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use cordis_core::{Context, Effect, EventOptions, PluginSpec, event_callback};
+use cordis_core::{Context, Effect, EventOptions, PluginSpec, sync_callback};
 use cordis_loader::{EntryOptions, Loader};
 use cordis_plugin_include::{IncludeConfig, include_plugin};
 
@@ -80,7 +80,7 @@ async fn same_turn_writes_coalesce_but_events_fire() {
         drop(
             root.on(
                 "loader/config-update",
-                event_callback({
+                sync_callback({
                     let updates = updates.clone();
                     move |_args| {
                         updates.store(updates.load(Ordering::SeqCst) + 1, Ordering::SeqCst);

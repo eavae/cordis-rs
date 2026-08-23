@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use cordis_core::{
     ApplyFn, ConfigValidator, Context, Effect, EventOptions, Fiber, Plugin, PluginSpec, Service,
-    ValidationError, event_callback, event_listener_async,
+    ValidationError, async_callback, sync_callback,
 };
 
 use crate::context_bridge::PluginHandlePtr;
@@ -142,7 +142,7 @@ impl Loader {
             self.ctx
                 .on(
                     "internal/update",
-                    event_listener_async(move |args, next| {
+                    async_callback(move |args, next| {
                         let loader = loader.clone();
                         async move {
                             let no_save = args[1].downcast_ref::<bool>().copied().unwrap_or(false);
@@ -179,7 +179,7 @@ impl Loader {
             self.ctx
                 .on(
                     "internal/update",
-                    event_listener_async(move |args, next| {
+                    async_callback(move |args, next| {
                         let loader = loader.clone();
                         async move {
                             let no_save = args[1].downcast_ref::<bool>().copied().unwrap_or(false);
@@ -211,7 +211,7 @@ impl Loader {
             self.ctx
                 .on(
                     "internal/plugin",
-                    event_callback(move |args| {
+                    sync_callback(move |args| {
                         let fiber = args[0].clone().downcast::<Fiber>().ok();
                         let Some(fiber) = fiber else {
                             return Ok(None);

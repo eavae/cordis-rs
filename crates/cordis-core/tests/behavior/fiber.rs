@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use cordis_core::{
     Context, Effect, EventOptions, FiberState, LoggerService, Plugin, Service, async_disposer,
-    event_listener,
+    sync_listener,
 };
 
 #[derive(Debug)]
@@ -191,7 +191,7 @@ async fn fiber_plugin_error() {
                 drop(
                     ctx.on(
                         "custom",
-                        event_listener(move |_| {
+                        sync_listener(move |_| {
                             callback_hit
                                 .store(callback_hit.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
                         }),
@@ -485,7 +485,7 @@ async fn effect_callback_panic_contained_in_listener() {
             let root_for_listener = root.clone();
             root.on(
                 "ping",
-                event_listener(move |_| {
+                sync_listener(move |_| {
                     let _ = root_for_listener.effect(|| panic!("boom"), "panicking");
                 }),
                 EventOptions::default(),
@@ -496,7 +496,7 @@ async fn effect_callback_panic_contained_in_listener() {
             let seen = seen.clone();
             root.on(
                 "ping",
-                event_listener(move |_| {
+                sync_listener(move |_| {
                     seen.store(1, Ordering::SeqCst);
                 }),
                 EventOptions::default(),

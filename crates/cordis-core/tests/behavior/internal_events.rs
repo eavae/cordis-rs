@@ -13,12 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use cordis_core::{
     Context, Effect, EventCallback, EventOptions, FiberState, ParallelError, Plugin,
-    event_callback, event_listener, event_listener_async,
+    async_callback, sync_callback, sync_listener,
 };
 
 /// Records `(mode, name, arg_count)` for `internal/dispatch` payloads.
 fn dispatch_recorder(records: Arc<Mutex<Vec<(String, String, usize)>>>) -> EventCallback {
-    event_callback(move |args: &[Arc<dyn Any + Send + Sync>]| {
+    sync_callback(move |args: &[Arc<dyn Any + Send + Sync>]| {
         let mode = args[0].downcast_ref::<String>().unwrap().clone();
         let name = args[1].downcast_ref::<String>().unwrap().clone();
         let payload = args[2]
@@ -70,7 +70,7 @@ async fn internal_dispatch_hook_sync_failure_vetoes_dispatch() {
     drop(
         root.on(
             "internal/dispatch",
-            event_callback(|args| {
+            sync_callback(|args| {
                 let name = args[1].downcast_ref::<String>().unwrap();
                 if name == "demo" {
                     Err(Box::<dyn Error + Send + Sync>::from(std::io::Error::other(
@@ -89,7 +89,7 @@ async fn internal_dispatch_hook_sync_failure_vetoes_dispatch() {
         drop(
             root.on(
                 "demo",
-                event_listener(move |_| ran.store(true, Ordering::SeqCst)),
+                sync_listener(move |_| ran.store(true, Ordering::SeqCst)),
                 EventOptions::default(),
             )
             .unwrap(),
@@ -117,7 +117,7 @@ async fn internal_dispatch_veto_propagates_through_dispatch_modes() {
     drop(
         root.on(
             "internal/dispatch",
-            event_callback(|args| {
+            sync_callback(|args| {
                 let name = args[1].downcast_ref::<String>().unwrap();
                 if name == "demo" {
                     Err(Box::<dyn Error + Send + Sync>::from(std::io::Error::other(
@@ -132,7 +132,7 @@ async fn internal_dispatch_veto_propagates_through_dispatch_modes() {
         .unwrap(),
     );
     drop(
-        root.on("demo", event_listener(|_| {}), EventOptions::default())
+        root.on("demo", sync_listener(|_| {}), EventOptions::default())
             .unwrap(),
     );
 
@@ -155,7 +155,7 @@ async fn internal_dispatch_async_failure_cannot_veto() {
     drop(
         root.on(
             "internal/dispatch",
-            event_listener_async(|_args, _next| async move {
+            async_callback(|_args, _next| async move {
                 tokio::task::yield_now().await;
                 Err(Box::<dyn Error + Send + Sync>::from(std::io::Error::other(
                     "late rejection",
@@ -170,7 +170,7 @@ async fn internal_dispatch_async_failure_cannot_veto() {
         drop(
             root.on(
                 "demo",
-                event_listener(move |_| ran.store(true, Ordering::SeqCst)),
+                sync_listener(move |_| ran.store(true, Ordering::SeqCst)),
                 EventOptions::default(),
             )
             .unwrap(),
@@ -198,7 +198,7 @@ fn internal_get_hook_overrides_dynamic_access() {
         "no loader without a hook"
     );
 
-    let get_hook: EventCallback = event_listener_async(|args, next| async move {
+    let get_hook: EventCallback = async_callback(|args, next| async move {
         let name = args[1].downcast_ref::<String>().unwrap().clone();
         let next = next.expect("internal/get listener invoked without `next`");
         match name.as_str() {
@@ -252,7 +252,7 @@ fn internal_set_hook_intercepts_write() {
 
     let intercept = Arc::new(AtomicBool::new(false));
     let hook_intercept = intercept.clone();
-    let set_hook: EventCallback = event_listener_async(move |args, next| {
+    let set_hook: EventCallback = async_callback(move |args, next| {
         let intercept = hook_intercept.clone();
         async move {
             let name = args[1].downcast_ref::<String>().unwrap().clone();
@@ -357,7 +357,7 @@ async fn internal_service_broadcasts_to_same_realm() {
 }
 
 fn service_recorder(records: Arc<Mutex<Vec<String>>>) -> EventCallback {
-    event_callback(move |args: &[Arc<dyn Any + Send + Sync>]| {
+    sync_callback(move |args: &[Arc<dyn Any + Send + Sync>]| {
         let name = args[0].downcast_ref::<String>().unwrap();
         if name == "foo"
             && let Some(value) = args[1].downcast_ref::<String>()
@@ -377,7 +377,7 @@ async fn internal_status_broadcasts_transitions() {
         let records = Arc::new(Mutex::new(Vec::new()));
         let records_for_hook = records.clone();
         let status_hook: EventCallback =
-            event_callback(move |args: &[Arc<dyn Any + Send + Sync>]| {
+            sync_callback(move |args: &[Arc<dyn Any + Send + Sync>]| {
                 // `Arc<dyn Any + Send + Sync>` erases the inner type, so the fiber arrives
                 // as `&Fiber` (mirrors the loader's internal/plugin hooks).
                 let fiber = args[0].downcast_ref::<cordis_core::Fiber>().unwrap();
