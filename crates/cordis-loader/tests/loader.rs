@@ -43,20 +43,23 @@ async fn check_reflects_await_config_and_tasks() {
     async {
         let root = Context::new();
         let loader = Loader::new(&root);
-        assert!(loader.check(), "no tasks → available");
+        assert!(loader.is_available(), "no tasks → available");
 
         // Simulate pending tasks with the await intercept enabled.
         loader.tree.tasks.store(2, Ordering::SeqCst);
-        assert!(loader.check(), "await disabled → still available");
+        assert!(loader.is_available(), "await disabled → still available");
 
         root.set_intercept(
             "loader",
             Arc::new(cordis_loader::LoaderIntercept::awaiting()),
         );
-        assert!(!loader.check(), "await enabled + tasks → unavailable");
+        assert!(
+            !loader.is_available(),
+            "await enabled + tasks → unavailable"
+        );
 
         loader.tree.tasks.store(0, Ordering::SeqCst);
-        assert!(loader.check());
+        assert!(loader.is_available());
     }
     .await;
 }

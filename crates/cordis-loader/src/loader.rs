@@ -89,7 +89,7 @@ impl Loader {
             ctx.provide_str_with_check(
                 "loader",
                 loader.clone(),
-                Some(Arc::new(move |_ctx: &Context| loader_check.check())),
+                Some(Arc::new(move |_ctx: &Context| loader_check.is_available())),
             )
             .unwrap(),
         );
@@ -674,9 +674,11 @@ impl Loader {
         })
     }
 
-    /// The loader's service check: unavailable while tasks are pending when
-    /// the `await` intercept is enabled (mirrors `Loader.check`).
-    pub fn check(&self) -> bool {
+    /// Whether the loader is currently available (mirrors `Loader.check`).
+    ///
+    /// The loader is unavailable while tasks are pending when the `await`
+    /// intercept is enabled, so dependent fibers stay `PENDING`.
+    pub fn is_available(&self) -> bool {
         let await_config = self
             .ctx
             .resolve_config::<LoaderIntercept>("loader", None, None)
