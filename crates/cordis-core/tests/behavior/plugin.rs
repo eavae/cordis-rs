@@ -306,21 +306,21 @@ async fn nested_plugins() {
         let registry = root.get::<RegistryService>().unwrap();
         assert_eq!(registry.size(), 3);
         assert_eq!(callback_hit.load(Ordering::SeqCst), 0);
-        root.emit("custom-event", &[]);
+        root.emit("custom-event", &[]).unwrap();
         assert_eq!(callback_hit.load(Ordering::SeqCst), 4);
 
         callback_hit.store(0, Ordering::SeqCst);
         fiber.dispose().await;
         tokio::task::yield_now().await;
         assert_eq!(registry.size(), 0);
-        root.emit("custom-event", &[]);
+        root.emit("custom-event", &[]).unwrap();
         assert_eq!(callback_hit.load(Ordering::SeqCst), 1);
 
         // Subsequent disposal is a no-op.
         callback_hit.store(0, Ordering::SeqCst);
         fiber.dispose().await;
         assert_eq!(registry.size(), 0);
-        root.emit("custom-event", &[]);
+        root.emit("custom-event", &[]).unwrap();
         assert_eq!(callback_hit.load(Ordering::SeqCst), 1);
     }
     .await;
@@ -374,7 +374,7 @@ async fn compare_snapshot_after_registry_delete() {
         let before = callback_hit.load(Ordering::SeqCst);
         let fiber = root.plugin(&plugin, None);
         fiber.wait().await.unwrap();
-        root.emit("custom-event", &[]);
+        root.emit("custom-event", &[]).unwrap();
         assert_eq!(
             callback_hit.load(Ordering::SeqCst),
             before + 2,
@@ -386,7 +386,7 @@ async fn compare_snapshot_after_registry_delete() {
         tokio::task::yield_now().await;
         tokio::task::yield_now().await;
         callback_hit.store(0, Ordering::SeqCst);
-        root.emit("custom-event", &[]);
+        root.emit("custom-event", &[]).unwrap();
         assert_eq!(
             callback_hit.load(Ordering::SeqCst),
             1,
@@ -396,7 +396,7 @@ async fn compare_snapshot_after_registry_delete() {
         let fiber = root.plugin(&plugin, None);
         fiber.wait().await.unwrap();
         callback_hit.store(0, Ordering::SeqCst);
-        root.emit("custom-event", &[]);
+        root.emit("custom-event", &[]).unwrap();
         assert_eq!(callback_hit.load(Ordering::SeqCst), 2);
     }
     .await;

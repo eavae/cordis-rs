@@ -239,7 +239,7 @@ async fn fiber_plugin_error() {
             "apply error must be logged exactly once"
         );
 
-        root.emit("custom", &[]);
+        root.emit("custom", &[]).unwrap();
         assert_eq!(callback_hit.load(Ordering::SeqCst), 1);
     }
     .await;
@@ -504,7 +504,7 @@ async fn effect_callback_panic_contained_in_listener() {
             .unwrap();
         }
         let emitted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            root.emit("ping", &[]);
+            let _ = root.emit("ping", &[]);
         }));
         assert!(
             emitted.is_ok(),

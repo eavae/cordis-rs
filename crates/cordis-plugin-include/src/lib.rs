@@ -240,7 +240,11 @@ async fn mount_include(
     let subgroup_for_write = subgroup.clone();
     let tree_for_write = tree.clone();
     tree.write_callback.store(Arc::new(Some(Arc::new(move || {
-        loader_ctx.emit("loader/config-update", &[]);
+        if let Err(error) = loader_ctx.emit("loader/config-update", &[]) {
+            loader_ctx
+                .logger()
+                .error(format!("loader/config-update emit failed: {error}"));
+        }
         if state_for_write.pending.load(Ordering::Acquire) {
             return;
         }

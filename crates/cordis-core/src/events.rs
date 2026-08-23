@@ -8,6 +8,12 @@
 //! `waterfall` each listener additionally receives a single-use `next`
 //! handle: calling it consumes the continuation and forwards to the next
 //! listener, so a listener either continues the chain or terminates it.
+//!
+//! Before any non-internal event is dispatched, `internal/dispatch` hooks
+//! run with veto semantics: a synchronous hook failure aborts the dispatch
+//! and the error is returned to the caller, so the event's listeners never
+//! run (mirrors the JS `emit` throw). Asynchronous hook rejections are
+//! logged and cannot veto the synchronous boundary.
 
 use std::any::Any;
 use std::collections::{HashMap, VecDeque};
@@ -182,24 +188,30 @@ pub trait EventFilter: Any + Send + Sync {
     fn filter(&self, hook_ctx: &Context) -> bool;
 }
 
-/// Aggregated errors of a `parallel` dispatch (mirrors `AggregateError`).
+/// Errors of a `parallel` dispatch (mirrors `AggregateError` plus the
+/// pre-dispatch veto channel).
 #[derive(Debug)]
-pub struct ParallelError {
-    /// All rejected listener errors.
-    pub errors: Vec<BoxError>,
+pub enum ParallelError {
+    /// An `internal/dispatch` hook rejected the event before listeners ran.
+    Veto(BoxError),
+    /// All rejected listener errors (mirrors `AggregateError`).
+    Listeners(Vec<BoxError>),
 }
 
 impl fmt::Display for ParallelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} listener(s) failed: {:?}",
-            self.errors.len(),
-            self.errors
-                .iter()
-                .map(|error| error.to_string())
-                .collect::<Vec<_>>()
-        )
+        match self {
+            Self::Veto(error) => write!(f, "dispatch vetoed: {error}"),
+            Self::Listeners(errors) => write!(
+                f,
+                "{} listener(s) failed: {:?}",
+                errors.len(),
+                errors
+                    .iter()
+                    .map(|error| error.to_string())
+                    .collect::<Vec<_>>()
+            ),
+        }
     }
 }
 
@@ -351,27 +363,33 @@ impl EventsService {
         self.on(ctx, &event, wrapper, options)
     }
 
-    /// Emits synchronously; the first listener error propagates.
-    pub fn emit(&self, ctx: &Context, event: &str, args: &[Arc<dyn Any + Send + Sync>]) {
+    /// Emits synchronously; the first synchronous listener error or
+    /// `internal/dispatch` veto returns `Err` (mirrors the JS `emit` throw).
+    pub fn emit(
+        &self,
+        ctx: &Context,
+        event: &str,
+        args: &[Arc<dyn Any + Send + Sync>],
+    ) -> Result<(), BoxError> {
         self.emit_with(ctx, event, args, None)
     }
 
     /// Emits with a filter (`thisArg` in the TS reference).
     ///
-    /// Synchronous listeners run immediately and the first error panics
-    /// (mirrors the JS `emit`). An asynchronous listener is started and its
-    /// continuation runs in the background, like the ignored promise of a JS
-    /// async listener; the continuation runs as a tokio task, and its
-    /// completion is logged.
+    /// Synchronous listeners run immediately; the first synchronous failure
+    /// returns `Err` and later listeners do not run (mirrors the JS `emit`
+    /// throw). An asynchronous listener is started and its continuation runs
+    /// in the background, like the ignored promise of a JS async listener;
+    /// its rejection is logged and cannot veto the synchronous boundary.
     pub fn emit_with(
         &self,
         ctx: &Context,
         event: &str,
         args: &[Arc<dyn Any + Send + Sync>],
         this_arg: Option<&dyn EventFilter>,
-    ) {
-        let callbacks = self.resolve("emit", event, args, this_arg, ctx);
-        self.emit_callbacks(ctx, callbacks, args);
+    ) -> Result<(), BoxError> {
+        let callbacks = self.resolve("emit", event, args, this_arg, ctx)?;
+        self.emit_resolved_veto(ctx, event, callbacks, args)
     }
 
     /// Runs all listeners and awaits them together, aggregating errors
@@ -386,7 +404,9 @@ impl EventsService {
         args: &[Arc<dyn Any + Send + Sync>],
         this_arg: Option<&dyn EventFilter>,
     ) -> Result<(), ParallelError> {
-        let callbacks = self.resolve("emit", event, args, this_arg, ctx);
+        let callbacks = self
+            .resolve("emit", event, args, this_arg, ctx)
+            .map_err(ParallelError::Veto)?;
         self.parallel_resolved(event, callbacks, args).await
     }
 
@@ -412,7 +432,7 @@ impl EventsService {
         if errors.is_empty() {
             Ok(())
         } else {
-            Err(ParallelError { errors })
+            Err(ParallelError::Listeners(errors))
         }
     }
 
@@ -425,7 +445,7 @@ impl EventsService {
         args: &[Arc<dyn Any + Send + Sync>],
         this_arg: Option<&dyn EventFilter>,
     ) -> Result<Option<Arc<dyn Any + Send + Sync>>, BoxError> {
-        let callbacks = self.resolve("serial", event, args, this_arg, ctx);
+        let callbacks = self.resolve("serial", event, args, this_arg, ctx)?;
         for callback in callbacks {
             if let Some(result) = callback(args, None).await? {
                 return Ok(Some(result));
@@ -443,7 +463,7 @@ impl EventsService {
         args: &[Arc<dyn Any + Send + Sync>],
         this_arg: Option<&dyn EventFilter>,
     ) -> Result<Option<Arc<dyn Any + Send + Sync>>, BoxError> {
-        let callbacks = self.resolve("bail", event, args, this_arg, ctx);
+        let callbacks = self.resolve("bail", event, args, this_arg, ctx)?;
         for callback in callbacks {
             let mut future = callback(args, None);
             match poll_once(&mut future) {
@@ -478,10 +498,10 @@ impl EventsService {
         this_arg: Option<&dyn EventFilter>,
         tail: WaterfallNext,
     ) -> BoxFuture<'static, ListenerResult> {
-        let mut callbacks = self
-            .resolve("waterfall", event, args, this_arg, ctx)
-            .into_iter()
-            .collect::<VecDeque<_>>();
+        let mut callbacks = match self.resolve("waterfall", event, args, this_arg, ctx) {
+            Ok(callbacks) => callbacks.into_iter().collect::<VecDeque<_>>(),
+            Err(error) => return Box::pin(async move { Err(error) }),
+        };
         let first = callbacks.pop_front();
         let args = args.to_vec();
         Box::pin(async move {
@@ -498,41 +518,19 @@ impl EventsService {
         })
     }
 
-    /// Dispatches to listeners with `emit` semantics.
-    fn emit_callbacks(
-        &self,
-        ctx: &Context,
-        callbacks: Vec<EventCallback>,
-        args: &[Arc<dyn Any + Send + Sync>],
-    ) {
-        for callback in callbacks {
-            let mut future = callback(args, None);
-            match poll_once(&mut future) {
-                Poll::Ready(Ok(_)) => {}
-                Poll::Ready(Err(error)) => panic!("emit listener failed: {error}"),
-                Poll::Pending => {
-                    let logger = ctx.logger();
-                    tokio::task::spawn(async move {
-                        if let Err(error) = future.await {
-                            logger.error(format!("emit listener failed asynchronously: {error}"));
-                        }
-                    });
-                }
-            }
-        }
-    }
-
     /// Resolves the listener snapshot for one dispatch without invoking the
     /// listeners. Fires `internal/dispatch` hooks and applies scope filters
     /// exactly like the other dispatch modes, so a caller can capture the
     /// snapshot at one point and invoke it later (the JS `_resolve` split).
+    /// A synchronous dispatch-hook failure returns `Err` and no snapshot is
+    /// produced (mirrors the JS `_resolve` throw).
     pub fn resolve_callbacks(
         &self,
         ctx: &Context,
         event: &str,
         args: &[Arc<dyn Any + Send + Sync>],
         this_arg: Option<&dyn EventFilter>,
-    ) -> Vec<EventCallback> {
+    ) -> Result<Vec<EventCallback>, BoxError> {
         self.resolve("emit", event, args, this_arg, ctx)
     }
 
@@ -571,7 +569,8 @@ impl EventsService {
     /// Invokes an already-resolved listener snapshot with veto semantics: the
     /// first synchronous failure propagates and later listeners do not run;
     /// asynchronous rejections are logged and cannot veto this synchronous
-    /// boundary. Used by publication points such as `session/created`.
+    /// boundary. Used by publication points such as `session/created` and by
+    /// the `internal/dispatch` hook invocation inside `resolve`.
     pub fn emit_resolved_veto(
         &self,
         ctx: &Context,
@@ -606,11 +605,14 @@ impl EventsService {
         args: &[Arc<dyn Any + Send + Sync>],
         this_arg: Option<&dyn EventFilter>,
         ctx: &Context,
-    ) -> Vec<EventCallback> {
+    ) -> Result<Vec<EventCallback>, BoxError> {
         // `internal/dispatch` extension point: before a non-internal event
         // is dispatched, notify dispatch hooks with the mode, event name and
         // payload args. Internal events are excluded to avoid recursion,
-        // mirroring the TS `_resolve` guard.
+        // mirroring the TS `_resolve` guard. Hooks run with veto semantics: a
+        // synchronous failure aborts the dispatch (the event's listeners
+        // never resolve); asynchronous rejections are logged and cannot veto
+        // this synchronous boundary (mirrors the JS `emit` throw).
         let has_dispatch_hooks = self
             .hooks
             .load_full()
@@ -622,8 +624,8 @@ impl EventsService {
                 Arc::new(event.to_string()),
                 Arc::new(args.to_vec()),
             ];
-            let callbacks = self.resolve("emit", "internal/dispatch", &dispatch_args, None, ctx);
-            self.emit_callbacks(ctx, callbacks, &dispatch_args);
+            let callbacks = self.resolve("emit", "internal/dispatch", &dispatch_args, None, ctx)?;
+            self.emit_resolved_veto(ctx, "internal/dispatch", callbacks, &dispatch_args)?;
         }
         let listeners = self
             .hooks
@@ -631,7 +633,7 @@ impl EventsService {
             .get(event)
             .cloned()
             .unwrap_or_default();
-        listeners
+        Ok(listeners
             .into_iter()
             .filter(|hook| {
                 if hook.global {
@@ -656,7 +658,7 @@ impl EventsService {
                 }
             })
             .map(|hook| hook.callback)
-            .collect()
+            .collect())
     }
 }
 

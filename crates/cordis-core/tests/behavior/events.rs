@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use cordis_core::{
-    Context, Effect, EventCallback, EventFilter, EventOptions, ListenerFilter, Plugin,
-    WaterfallNext, event_callback, event_listener, event_listener_async,
+    Context, Effect, EventCallback, EventFilter, EventOptions, ListenerFilter, ParallelError,
+    Plugin, WaterfallNext, event_callback, event_listener, event_listener_async,
 };
 
 #[derive(Clone)]
@@ -55,12 +55,12 @@ async fn events_ctx_on() {
         )
         .unwrap()
     };
-    root.emit("event", &[]);
+    root.emit("event", &[]).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 1);
-    root.emit("event", &[]);
+    root.emit("event", &[]).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 2);
     dispose.dispose().await.unwrap();
-    root.emit("event", &[]);
+    root.emit("event", &[]).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 2);
 }
 
@@ -79,12 +79,12 @@ async fn events_ctx_once() {
         )
         .unwrap()
     };
-    root.emit("event", &[]);
+    root.emit("event", &[]).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 1);
-    root.emit("event", &[]);
+    root.emit("event", &[]).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 1);
     dispose.dispose().await.unwrap();
-    root.emit("event", &[]);
+    root.emit("event", &[]).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
 
@@ -131,9 +131,11 @@ async fn events_ctx_parallel() {
     )
     .unwrap();
     let error = root.parallel("event", &[], None).await.unwrap_err();
-    assert_eq!(error.errors.len(), 2);
-    let messages = error
-        .errors
+    let ParallelError::Listeners(errors) = error else {
+        panic!("parallel must aggregate listener errors");
+    };
+    assert_eq!(errors.len(), 2);
+    let messages = errors
         .iter()
         .map(|error| error.to_string())
         .collect::<Vec<_>>();
@@ -158,11 +160,13 @@ async fn events_ctx_emit() {
         .unwrap();
     }
 
-    root.emit("event", &[]);
+    root.emit("event", &[]).unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 1);
-    root.emit_with("event", &[], &Session { flag: false });
+    root.emit_with("event", &[], &Session { flag: false })
+        .unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 1);
-    root.emit_with("event", &[], &Session { flag: true });
+    root.emit_with("event", &[], &Session { flag: true })
+        .unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 2);
 
     root.on(
@@ -171,12 +175,11 @@ async fn events_ctx_emit() {
         EventOptions::default(),
     )
     .unwrap();
-    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        root.emit("event", &[]);
-    }));
-    assert!(
-        panicked.is_err(),
-        "emit must propagate the first listener error"
+    let error = root.emit("event", &[]).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "test",
+        "emit must return the first listener error"
     );
 }
 
@@ -317,13 +320,15 @@ async fn events_ctx_parallel_async_aggregates_errors() {
     .unwrap();
 
     let error = root.parallel("async-errors", &[], None).await.unwrap_err();
+    let ParallelError::Listeners(errors) = error else {
+        panic!("parallel must aggregate listener errors");
+    };
     assert!(
         settled.load(Ordering::SeqCst),
         "a rejecting listener must not short-circuit the others"
     );
-    assert_eq!(error.errors.len(), 2);
-    let messages = error
-        .errors
+    assert_eq!(errors.len(), 2);
+    let messages = errors
         .iter()
         .map(|error| error.to_string())
         .collect::<Vec<_>>();
@@ -423,7 +428,7 @@ async fn events_ctx_emit_async_continues_in_background() {
             .unwrap();
         }
 
-        root.emit("async-emit", &[]);
+        root.emit("async-emit", &[]).unwrap();
         assert!(
             !done.load(Ordering::SeqCst),
             "emit must return before async listeners finish"
@@ -458,7 +463,7 @@ async fn events_ctx_emit_async_error_is_not_propagated() {
         )
         .unwrap();
 
-        root.emit("async-emit-error", &[]);
+        root.emit("async-emit-error", &[]).unwrap();
         for _ in 0..8 {
             tokio::task::yield_now().await;
         }
@@ -826,7 +831,7 @@ impl EventFilter for ReenteringFilter {
 
     fn filter(&self, _hook_ctx: &Context) -> bool {
         self.reentered.fetch_add(1, Ordering::SeqCst);
-        self.root.emit("other", &[]);
+        let _ = self.root.emit("other", &[]);
         true
     }
 }

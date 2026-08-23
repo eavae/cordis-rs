@@ -894,7 +894,7 @@ impl Fiber {
             };
             let fiber_any: Arc<dyn Any + Send + Sync> = self.clone();
             let old_any: Arc<dyn Any + Send + Sync> = Arc::new(old);
-            events.emit(&ctx, "internal/status", &[fiber_any, old_any]);
+            let _ = events.emit(&ctx, "internal/status", &[fiber_any, old_any]);
         }
         // Notify consumers when crossing the ACTIVE boundary.
         let toggled_active = (old == FiberState::Active) != (new == FiberState::Active);

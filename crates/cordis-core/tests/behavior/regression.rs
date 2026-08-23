@@ -107,7 +107,7 @@ async fn core_integration_scenario() {
         );
         consumer_fiber.wait().await.unwrap();
 
-        root.emit("tick", &[]);
+        root.emit("tick", &[]).unwrap();
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert_eq!(event_hits.load(Ordering::SeqCst), 1);
         assert_eq!(

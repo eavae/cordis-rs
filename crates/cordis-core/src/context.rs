@@ -1615,11 +1615,13 @@ impl Context {
             .once(self, event, callback, options)
     }
 
-    /// Emits an event (mirrors `ctx.emit`).
-    pub fn emit(&self, event: &str, args: &[Arc<dyn Any + Send + Sync>]) {
+    /// Emits an event (mirrors `ctx.emit`). The first synchronous listener
+    /// failure or `internal/dispatch` veto returns `Err`; asynchronous
+    /// rejections are logged and cannot veto the synchronous boundary.
+    pub fn emit(&self, event: &str, args: &[Arc<dyn Any + Send + Sync>]) -> Result<(), BoxError> {
         self.events()
             .expect("events service")
-            .emit(self, event, args);
+            .emit(self, event, args)
     }
 
     /// Emits with a filter (mirrors `ctx.emit(thisArg, name, ...)`).
@@ -1628,21 +1630,22 @@ impl Context {
         event: &str,
         args: &[Arc<dyn Any + Send + Sync>],
         this_arg: &dyn EventFilter,
-    ) {
+    ) -> Result<(), BoxError> {
         self.events()
             .expect("events service")
-            .emit_with(self, event, args, Some(this_arg));
+            .emit_with(self, event, args, Some(this_arg))
     }
 
     /// Resolves a listener snapshot without invoking the listeners (mirrors
     /// the JS `_resolve` split used by publication boundaries that must
-    /// capture the snapshot before committing a mutation).
+    /// capture the snapshot before committing a mutation). A synchronous
+    /// `internal/dispatch` veto returns `Err` and no snapshot is produced.
     pub fn resolve_emit(
         &self,
         event: &str,
         args: &[Arc<dyn Any + Send + Sync>],
         this_arg: Option<&dyn EventFilter>,
-    ) -> Vec<EventCallback> {
+    ) -> Result<Vec<EventCallback>, BoxError> {
         self.events()
             .expect("events service")
             .resolve_callbacks(self, event, args, this_arg)

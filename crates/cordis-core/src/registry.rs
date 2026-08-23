@@ -489,7 +489,7 @@ impl RegistryService {
             .effect(
                 move || {
                     runtime.fibers.lock().push(fiber_for_effect.clone());
-                    let _ = parent_events_emit(parent, &fiber_for_effect);
+                    parent_events_emit(parent, &fiber_for_effect);
                     if let Some(error) = validation_error.clone() {
                         fiber_for_effect
                             .log_error(&format!("{error} at <{}>", fiber_for_effect.name()));
@@ -529,7 +529,7 @@ impl RegistryService {
             )
             .expect("parent fiber must be active");
         *fiber.dispose.lock() = Some(handle);
-        let _ = parent_events_emit(parent, &fiber);
+        parent_events_emit(parent, &fiber);
         fiber
     }
 
@@ -629,7 +629,7 @@ impl RegistryService {
                 provider_label,
             };
             let args: Vec<Arc<dyn Any + Send + Sync>> = vec![Arc::new(name.to_string()), value];
-            events.emit_with(provider, "internal/service", &args, Some(&filter));
+            let _ = events.emit_with(provider, "internal/service", &args, Some(&filter));
         }
         affected
     }
@@ -708,7 +708,7 @@ async fn unregister_dispose(fiber: Arc<Fiber>) {
     }
     fiber.set_uid(None);
     if let Some(parent) = &fiber.parent {
-        let _ = parent_events_emit(parent, &fiber);
+        parent_events_emit(parent, &fiber);
     }
     let remove = {
         let runtime = fiber.runtime.clone();
@@ -737,10 +737,9 @@ async fn unregister_dispose(fiber: Arc<Fiber>) {
 
 /// Emits the `internal/plugin` event for a fiber (mirrors the TS fiber
 /// constructor/dispose emits).
-fn parent_events_emit(parent: &Context, fiber: &Arc<Fiber>) -> Result<(), ()> {
+fn parent_events_emit(parent: &Context, fiber: &Arc<Fiber>) {
     if let Some(events) = parent.get::<crate::EventsService>() {
         let fiber_any: Arc<dyn Any + Send + Sync> = fiber.clone();
-        events.emit(parent, "internal/plugin", &[fiber_any]);
+        let _ = events.emit(parent, "internal/plugin", &[fiber_any]);
     }
-    Ok(())
 }

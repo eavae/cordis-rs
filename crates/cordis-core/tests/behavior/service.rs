@@ -539,7 +539,7 @@ async fn service_events_during_init() {
         );
         tokio::task::yield_now().await;
         assert_eq!(callback.load(Ordering::SeqCst), 0);
-        root.emit("custom-event", &[]);
+        root.emit("custom-event", &[]).unwrap();
         provider.wait().await.unwrap();
         consumer.wait().await.unwrap();
         assert_eq!(callback.load(Ordering::SeqCst), 1);

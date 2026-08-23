@@ -222,11 +222,14 @@ async fn route_change(ctx: &Context, path: &Path) {
             },
             |result| result.is_some(),
         );
-    if !claimed {
-        ctx.emit(
+    if !claimed
+        && let Err(error) = ctx.emit(
             "hmr/change",
             &[Arc::new(path.to_string_lossy().into_owned())],
-        );
+        )
+    {
+        ctx.logger()
+            .error(format!("hmr/change emit failed: {error}"));
     }
 }
 

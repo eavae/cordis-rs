@@ -7,12 +7,13 @@
 
 use parking_lot::Mutex;
 use std::any::Any;
+use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use cordis_core::{
-    Context, Effect, EventCallback, EventOptions, FiberState, Plugin, event_callback,
-    event_listener_async,
+    Context, Effect, EventCallback, EventOptions, FiberState, ParallelError, Plugin,
+    event_callback, event_listener, event_listener_async,
 };
 
 /// Records `(mode, name, arg_count)` for `internal/dispatch` payloads.
@@ -43,10 +44,11 @@ fn internal_dispatch_hook_fires_for_external_events_only() {
         .unwrap(),
     );
 
-    root.emit("demo", &[Arc::new(1u32), Arc::new("x".to_string())]);
+    root.emit("demo", &[Arc::new(1u32), Arc::new("x".to_string())])
+        .unwrap();
     let _ = root.bail("demo2", &[Arc::new(2u32)], None);
     // Internal events must not re-enter the dispatch hook.
-    root.emit("internal/update", &[Arc::new(())]);
+    root.emit("internal/update", &[Arc::new(())]).unwrap();
 
     let records = records.lock();
     assert_eq!(
@@ -56,6 +58,133 @@ fn internal_dispatch_hook_fires_for_external_events_only() {
             ("bail".to_string(), "demo2".to_string(), 1),
         ]
     );
+}
+
+/// A synchronous `internal/dispatch` failure vetoes the outer dispatch: the
+/// error is returned to the caller and the event's listeners never run
+/// (mirrors the JS `emit` throw inside `_resolve`).
+#[tokio::test(flavor = "current_thread")]
+async fn internal_dispatch_hook_sync_failure_vetoes_dispatch() {
+    let root = Context::new();
+    let ran = Arc::new(AtomicBool::new(false));
+    drop(
+        root.on(
+            "internal/dispatch",
+            event_callback(|args| {
+                let name = args[1].downcast_ref::<String>().unwrap();
+                if name == "demo" {
+                    Err(Box::<dyn Error + Send + Sync>::from(std::io::Error::other(
+                        "invalid chain",
+                    )))
+                } else {
+                    Ok(None)
+                }
+            }),
+            EventOptions::default(),
+        )
+        .unwrap(),
+    );
+    {
+        let ran = ran.clone();
+        drop(
+            root.on(
+                "demo",
+                event_listener(move |_| ran.store(true, Ordering::SeqCst)),
+                EventOptions::default(),
+            )
+            .unwrap(),
+        );
+    }
+
+    let error = root.emit("demo", &[]).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid chain",
+        "the dispatch hook failure must reach the emitter"
+    );
+    assert!(
+        !ran.load(Ordering::SeqCst),
+        "a vetoed dispatch must not run its listeners"
+    );
+}
+
+/// The dispatch veto propagates through the other dispatch modes as well,
+/// before any listener runs. `parallel` surfaces it separately from the
+/// aggregated listener errors.
+#[tokio::test(flavor = "current_thread")]
+async fn internal_dispatch_veto_propagates_through_dispatch_modes() {
+    let root = Context::new();
+    drop(
+        root.on(
+            "internal/dispatch",
+            event_callback(|args| {
+                let name = args[1].downcast_ref::<String>().unwrap();
+                if name == "demo" {
+                    Err(Box::<dyn Error + Send + Sync>::from(std::io::Error::other(
+                        "vetoed",
+                    )))
+                } else {
+                    Ok(None)
+                }
+            }),
+            EventOptions::default(),
+        )
+        .unwrap(),
+    );
+    drop(
+        root.on("demo", event_listener(|_| {}), EventOptions::default())
+            .unwrap(),
+    );
+
+    let parallel_error = root.parallel("demo", &[], None).await.unwrap_err();
+    assert!(
+        matches!(parallel_error, ParallelError::Veto(_)),
+        "parallel must surface the veto separately from listener errors"
+    );
+    assert!(root.serial("demo", &[], None).await.is_err());
+    assert!(root.bail("demo", &[], None).is_err());
+}
+
+/// An asynchronous `internal/dispatch` rejection is logged, not vetoed:
+/// the dispatch completes and its listeners run (mirrors the ignored
+/// promise of a JS async listener).
+#[tokio::test(flavor = "current_thread")]
+async fn internal_dispatch_async_failure_cannot_veto() {
+    let root = Context::new();
+    let ran = Arc::new(AtomicBool::new(false));
+    drop(
+        root.on(
+            "internal/dispatch",
+            event_listener_async(|_args, _next| async move {
+                tokio::task::yield_now().await;
+                Err(Box::<dyn Error + Send + Sync>::from(std::io::Error::other(
+                    "late rejection",
+                )))
+            }),
+            EventOptions::default(),
+        )
+        .unwrap(),
+    );
+    {
+        let ran = ran.clone();
+        drop(
+            root.on(
+                "demo",
+                event_listener(move |_| ran.store(true, Ordering::SeqCst)),
+                EventOptions::default(),
+            )
+            .unwrap(),
+        );
+    }
+
+    root.emit("demo", &[]).unwrap();
+    assert!(
+        ran.load(Ordering::SeqCst),
+        "an async hook rejection must not veto the dispatch"
+    );
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
 }
 
 /// `internal/get` is a waterfall over dynamic access — a hook can override

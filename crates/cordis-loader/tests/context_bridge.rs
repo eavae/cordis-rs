@@ -135,7 +135,7 @@ async fn provide_get_event_and_disposers() {
         // (the fiber is ACTIVE during dispatch).
         let args: Arc<dyn Any + Send + Sync> =
             Arc::new(serde_yaml_ng::Value::String("world".to_string()));
-        entry.ctx.emit("demo/event", &[args]);
+        entry.ctx.emit("demo/event", &[args]).unwrap();
         let logged = LOGGED.lock().clone();
         assert!(
             logged
@@ -334,7 +334,7 @@ async fn disposed_plugin_event_callback_is_skipped() {
         // Drop the plugin instance while the fiber (and its listener)
         // are still alive; the host must skip the deferred callback.
         drop(plugin);
-        entry.ctx.emit("demo/event", &[]);
+        entry.ctx.emit("demo/event", &[]).unwrap();
         assert_eq!(fixture_helpers().1, 0, "callback must be skipped");
 
         // Disposing the fiber runs the disposers, which are skipped the

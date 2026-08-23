@@ -349,7 +349,10 @@ pub unsafe extern "C" fn host_emit(
             .collect(),
         other => vec![Arc::new(other) as Arc<dyn Any + Send + Sync>],
     };
-    ctx.emit(event, &args);
+    if let Err(error) = ctx.emit(event, &args) {
+        ctx.logger()
+            .error(format!("ctx.emit({event:?}) failed: {error}"));
+    }
 }
 
 /// vtable `effect_disposer`: registers a fiber-bound disposer that runs when

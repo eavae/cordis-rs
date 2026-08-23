@@ -199,7 +199,7 @@ async fn isolation_isolated_event() {
                     let filter = ServiceEventFilter {
                         provider_ctx: ctx.clone(),
                     };
-                    ctx.emit_with("custom-event", &[], &filter);
+                    ctx.emit_with("custom-event", &[], &filter).unwrap();
                     Effect::None
                 }),
             },
