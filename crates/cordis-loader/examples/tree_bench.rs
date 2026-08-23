@@ -70,7 +70,7 @@ fn new_tree() -> (Arc<EntryTree>, Arc<AtomicU32>) {
 async fn create_groups(tree: &Arc<EntryTree>, count: usize) -> Vec<String> {
     let mut ids = Vec::new();
     for i in 0..count {
-        let entry = tree.create(group_opts(&format!("g{i}")), None, 0);
+        let entry = tree.create(group_opts(&format!("g{i}")), None, 0).await;
         ids.push(entry.id());
     }
     tree.await_tree().await;
@@ -86,7 +86,7 @@ async fn settle(tree: &Arc<EntryTree>) {
 async fn serial_create(tree: &Arc<EntryTree>, n: usize) -> Duration {
     let start = Instant::now();
     for i in 0..n {
-        tree.create(opts(&format!("e{i}"), "noop"), None, 0);
+        tree.create(opts(&format!("e{i}"), "noop"), None, 0).await;
     }
     settle(tree).await;
     start.elapsed()
@@ -103,7 +103,8 @@ async fn parallel_create(tree: &Arc<EntryTree>, workers: usize, n: usize) -> Dur
         handles.push(tokio::task::spawn(async move {
             barrier.wait().await;
             for i in 0..per_worker {
-                tree.create(opts(&format!("w{w}-{i}"), "noop"), None, 0);
+                tree.create(opts(&format!("w{w}-{i}"), "noop"), None, 0)
+                    .await;
             }
         }));
     }
@@ -135,7 +136,10 @@ async fn mixed(
             barrier.wait().await;
             let mut mine = Vec::new();
             for i in 0..creates {
-                mine.push(tree.create(opts(&format!("w{w}-{i}"), "noop"), None, 0));
+                mine.push(
+                    tree.create(opts(&format!("w{w}-{i}"), "noop"), None, 0)
+                        .await,
+                );
             }
             for round in 0..moves {
                 let id = mine[round % creates].id();
@@ -167,7 +171,7 @@ async fn same_entry_contention(
     ops: usize,
 ) -> (Duration, usize) {
     let groups = create_groups(tree, 4).await;
-    let victim = tree.create(opts("victim", "noop"), None, 0);
+    let victim = tree.create(opts("victim", "noop"), None, 0).await;
     settle(tree).await;
     let per_worker = ops / workers;
     let start = Instant::now();

@@ -108,7 +108,7 @@ async fn provide_get_event_and_disposers() {
 
         LOGGED.lock().clear();
         let tree = loader.tree_handle();
-        let entry = tree.create(opts("hi"), None, 0);
+        let entry = tree.create(opts("hi"), None, 0).await;
         tree.await_tree().await;
         let fiber = entry.fiber.lock().clone().expect("fiber created");
         assert_eq!(fiber.state(), FiberState::Active);
@@ -199,7 +199,7 @@ async fn isolate_scopes_provide_get() {
         let mut isolated = opts("A");
         isolated.id = "iso".to_string();
         isolated.isolate = Some(isolate_map(&[("greeting", IsolateValue::Flag(true))]));
-        let isolated_entry = tree.create(isolated, None, 0);
+        let isolated_entry = tree.create(isolated, None, 0).await;
 
         // The shared entry also carries an intercept declaration; it must
         // not disturb provide/get (the loader keeps intercept layers
@@ -209,7 +209,7 @@ async fn isolate_scopes_provide_get() {
         shared.intercept = Some(
             serde_yaml_ng::from_str::<serde_yaml_ng::Value>("{logger: {level: debug}}").unwrap(),
         );
-        let shared_entry = tree.create(shared, None, 0);
+        let shared_entry = tree.create(shared, None, 0).await;
         tree.await_tree().await;
 
         // The isolated realm sees only its own greeting.
@@ -328,7 +328,7 @@ async fn disposed_plugin_event_callback_is_skipped() {
 
         LOGGED.lock().clear();
         let tree = loader.tree_handle();
-        let entry = tree.create(opts("hi"), None, 0);
+        let entry = tree.create(opts("hi"), None, 0).await;
         tree.await_tree().await;
 
         // Drop the plugin instance while the fiber (and its listener)

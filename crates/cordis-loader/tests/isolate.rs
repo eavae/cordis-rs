@@ -199,32 +199,36 @@ async fn realm_global_labels_share() {
         let tree = loader.tree_handle();
 
         // Two groups with different labels isolate bar separately.
-        let alpha = tree.create(
-            EntryOptions {
-                isolate: Some(isolate_map(&[("bar", IsolateValue::Label("alpha".into()))])),
-                config: Some(serde_yaml_ng::to_value(vec![bar_opts("", "alpha")]).unwrap()),
-                group: Some(true),
-                ..opts("", "@cordisjs/plugin-group")
-            },
-            None,
-            0,
-        );
+        let alpha = tree
+            .create(
+                EntryOptions {
+                    isolate: Some(isolate_map(&[("bar", IsolateValue::Label("alpha".into()))])),
+                    config: Some(serde_yaml_ng::to_value(vec![bar_opts("", "alpha")]).unwrap()),
+                    group: Some(true),
+                    ..opts("", "@cordisjs/plugin-group")
+                },
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
-        let beta = tree.create(
-            EntryOptions {
-                isolate: Some(isolate_map(&[("bar", IsolateValue::Label("beta".into()))])),
-                config: Some(serde_yaml_ng::to_value(vec![bar_opts("", "beta")]).unwrap()),
-                group: Some(true),
-                ..opts("", "@cordisjs/plugin-group")
-            },
-            None,
-            0,
-        );
+        let beta = tree
+            .create(
+                EntryOptions {
+                    isolate: Some(isolate_map(&[("bar", IsolateValue::Label("beta".into()))])),
+                    config: Some(serde_yaml_ng::to_value(vec![bar_opts("", "beta")]).unwrap()),
+                    group: Some(true),
+                    ..opts("", "@cordisjs/plugin-group")
+                },
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
 
         // A foo under alpha sees the alpha bar; a foo under beta sees beta.
-        let foo_alpha = tree.create(opts("", "foo"), Some(&alpha.id()), 0);
-        let foo_beta = tree.create(opts("", "foo"), Some(&beta.id()), 0);
+        let foo_alpha = tree.create(opts("", "foo"), Some(&alpha.id()), 0).await;
+        let foo_beta = tree.create(opts("", "foo"), Some(&beta.id()), 0).await;
         tree.await_tree().await;
         assert_eq!(foo_count.load(Ordering::SeqCst), 2);
 

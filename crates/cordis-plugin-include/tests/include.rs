@@ -70,16 +70,18 @@ async fn loads_without_patches() {
         let loader = Loader::new(&root);
         setup_loader(&loader);
         let tree = loader.tree_handle();
-        let entry = tree.create(
-            include_opts(IncludeConfig {
-                path,
-                initial: None,
-                patches: None,
-                enable_logs: None,
-            }),
-            None,
-            0,
-        );
+        let entry = tree
+            .create(
+                include_opts(IncludeConfig {
+                    path,
+                    initial: None,
+                    patches: None,
+                    enable_logs: None,
+                }),
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
         assert_eq!(greeting(&root).as_deref(), Some("hello"));
         assert!(!entry.id().is_empty());
@@ -114,7 +116,8 @@ async fn patch_disables_entry() {
             }),
             None,
             0,
-        );
+        )
+        .await;
         tree.await_tree().await;
         assert!(
             greeting(&root).is_none(),
@@ -149,7 +152,8 @@ async fn missing_file_with_initial_creates_it() {
             }),
             None,
             0,
-        );
+        )
+        .await;
         tree.await_tree().await;
         assert_eq!(greeting(&root).as_deref(), Some("created"));
         assert!(

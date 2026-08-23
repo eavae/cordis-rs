@@ -66,7 +66,8 @@ async fn reload_gives_clean_instance() {
             ),
             None,
             0,
-        );
+        )
+        .await;
         tree.await_tree().await;
         let library = unsafe { libloading::Library::new(fixture_path()) }.unwrap();
         type Count = unsafe extern "C" fn(*mut cordis_sdk::PluginHandle) -> u32;
@@ -86,14 +87,16 @@ async fn reload_gives_clean_instance() {
         let loader2 = Loader::new(&root2);
         loader2.register_so_plugin(&second).expect("register");
         let tree2 = loader2.tree_handle();
-        tree2.create(
-            opts(
-                "cordis-meta",
-                serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 5").unwrap(),
-            ),
-            None,
-            0,
-        );
+        tree2
+            .create(
+                opts(
+                    "cordis-meta",
+                    serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 5").unwrap(),
+                ),
+                None,
+                0,
+            )
+            .await;
         tree2.await_tree().await;
         let count2: libloading::Symbol<Count> =
             unsafe { library.get(b"plugin_apply_count") }.unwrap();
@@ -127,14 +130,16 @@ async fn dispose_then_reapply_works() {
         let loader = Loader::new(&root);
         loader.register_so_plugin(&plugin).expect("register");
         let tree = loader.tree_handle();
-        let entry = tree.create(
-            opts(
-                "cordis-meta",
-                serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 9").unwrap(),
-            ),
-            None,
-            0,
-        );
+        let entry = tree
+            .create(
+                opts(
+                    "cordis-meta",
+                    serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 9").unwrap(),
+                ),
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
         let fiber = entry.fiber.lock().clone().expect("fiber");
         assert_eq!(fiber.state(), FiberState::Active);

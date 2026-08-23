@@ -103,7 +103,8 @@ async fn setup_include(
         }),
         None,
         0,
-    );
+    )
+    .await;
     tree.await_tree().await;
     (root, loader, path)
 }
@@ -145,7 +146,8 @@ async fn mount_and_capture(
         }),
         None,
         0,
-    );
+    )
+    .await;
     tree.await_tree().await;
     (root, loader, captured, path)
 }

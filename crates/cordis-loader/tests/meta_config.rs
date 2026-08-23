@@ -72,14 +72,16 @@ async fn meta_config_apply_and_validation() {
 
         LOGGED.lock().clear();
         let tree = loader.tree_handle();
-        let entry = tree.create(
-            opts(
-                "cordis-meta",
-                serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 7").unwrap(),
-            ),
-            None,
-            0,
-        );
+        let entry = tree
+            .create(
+                opts(
+                    "cordis-meta",
+                    serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 7").unwrap(),
+                ),
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
         let fiber = entry.fiber.lock().clone().expect("fiber created");
         assert_eq!(fiber.state(), FiberState::Active);
@@ -135,7 +137,7 @@ async fn meta_config_apply_and_validation() {
             },
         )
         .expect("evaluable");
-        let expr_entry = tree.create(opts("cordis-meta", evaluated), None, 0);
+        let expr_entry = tree.create(opts("cordis-meta", evaluated), None, 0).await;
         tree.await_tree().await;
         let expr_fiber = expr_entry.fiber.lock().clone().expect("fiber created");
         assert_eq!(expr_fiber.state(), FiberState::Active);
@@ -150,14 +152,16 @@ async fn meta_config_apply_and_validation() {
 
         // Invalid configs are rejected by the plugin's validator.
         LOGGED.lock().clear();
-        let bad = tree.create(
-            opts(
-                "cordis-meta",
-                serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 0").unwrap(),
-            ),
-            None,
-            0,
-        );
+        let bad = tree
+            .create(
+                opts(
+                    "cordis-meta",
+                    serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 0").unwrap(),
+                ),
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
         let bad_fiber = bad.fiber.lock().clone().expect("fiber created");
         assert_eq!(bad_fiber.state(), FiberState::Failed);
@@ -189,22 +193,26 @@ async fn same_plugin_two_entries_independent() {
 
         LOGGED.lock().clear();
         let tree = loader.tree_handle();
-        let first = tree.create(
-            opts(
-                "cordis-meta",
-                serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 21").unwrap(),
-            ),
-            None,
-            0,
-        );
-        let second = tree.create(
-            opts(
-                "cordis-meta",
-                serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 22").unwrap(),
-            ),
-            None,
-            0,
-        );
+        let first = tree
+            .create(
+                opts(
+                    "cordis-meta",
+                    serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 21").unwrap(),
+                ),
+                None,
+                0,
+            )
+            .await;
+        let second = tree
+            .create(
+                opts(
+                    "cordis-meta",
+                    serde_yaml_ng::from_str::<serde_yaml_ng::Value>("value: 22").unwrap(),
+                ),
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
 
         let f1 = first.fiber.lock().clone().expect("fiber");

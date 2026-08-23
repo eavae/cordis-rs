@@ -117,19 +117,23 @@ async fn group_transfer_between_groups() {
         loader.mock("foo", foo_plugin(applied.clone(), disposed.clone()));
         let tree = loader.tree_handle();
 
-        let id = tree.create(opts("", "foo"), None, 0);
-        let alpha = tree.create(group_opts("", vec![]), None, 0);
+        let id = tree.create(opts("", "foo"), None, 0).await;
+        let alpha = tree.create(group_opts("", vec![]), None, 0).await;
         tree.await_tree().await;
-        let beta = tree.create(
-            EntryOptions {
-                disabled: Some(true),
-                ..group_opts("", vec![])
-            },
-            Some(&alpha.id()),
-            0,
-        );
+        let beta = tree
+            .create(
+                EntryOptions {
+                    disabled: Some(true),
+                    ..group_opts("", vec![])
+                },
+                Some(&alpha.id()),
+                0,
+            )
+            .await;
         tree.await_tree().await;
-        let gamma = tree.create(group_opts("", vec![]), Some(&beta.id()), 0);
+        let gamma = tree
+            .create(group_opts("", vec![]), Some(&beta.id()), 0)
+            .await;
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert_eq!(disposed.load(Ordering::SeqCst), 0);
@@ -190,23 +194,27 @@ async fn group_intercept_chain() {
         );
         let tree = loader.tree_handle();
 
-        let outer = tree.create(
-            EntryOptions {
-                intercept: Some(intercept_value(serde_json::json!({ "foo": { "a": 1 } }))),
-                ..group_opts("", vec![])
-            },
-            None,
-            0,
-        );
+        let outer = tree
+            .create(
+                EntryOptions {
+                    intercept: Some(intercept_value(serde_json::json!({ "foo": { "a": 1 } }))),
+                    ..group_opts("", vec![])
+                },
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
-        let inner = tree.create(
-            EntryOptions {
-                intercept: Some(intercept_value(serde_json::json!({ "foo": { "b": 2 } }))),
-                ..group_opts("", vec![])
-            },
-            Some(&outer.id()),
-            0,
-        );
+        let inner = tree
+            .create(
+                EntryOptions {
+                    intercept: Some(intercept_value(serde_json::json!({ "foo": { "b": 2 } }))),
+                    ..group_opts("", vec![])
+                },
+                Some(&outer.id()),
+                0,
+            )
+            .await;
         tree.await_tree().await;
         tree.create(
             EntryOptions {
@@ -216,7 +224,8 @@ async fn group_intercept_chain() {
             },
             Some(&inner.id()),
             0,
-        );
+        )
+        .await;
         tree.await_tree().await;
 
         let chain = captured.lock();
@@ -270,7 +279,8 @@ async fn loader_intercept_await_fiber_states() {
             },
             None,
             0,
-        );
+        )
+        .await;
         tree.create(
             EntryOptions {
                 id: "2".to_string(),
@@ -280,7 +290,8 @@ async fn loader_intercept_await_fiber_states() {
             },
             None,
             0,
-        );
+        )
+        .await;
         tree.create(
             EntryOptions {
                 id: "3".to_string(),
@@ -293,7 +304,8 @@ async fn loader_intercept_await_fiber_states() {
             },
             None,
             0,
-        );
+        )
+        .await;
 
         wait_until(|| {
             loader
@@ -412,51 +424,57 @@ async fn isolate_realm_local_and_update_no_change() {
         );
         let tree = loader.tree_handle();
 
-        let alpha = tree.create(
-            EntryOptions {
-                isolate: Some(isolate_map(&[("bar", IsolateValue::Flag(true))])),
-                config: Some(
-                    serde_yaml_ng::to_value(vec![EntryOptions {
-                        name: "bar".to_string(),
-                        config: Some(bar_value_config("alpha")),
-                        ..opts("", "bar")
-                    }])
-                    .unwrap(),
-                ),
-                ..group_opts("", vec![])
-            },
-            None,
-            0,
-        );
-        let beta = tree.create(
-            EntryOptions {
-                isolate: Some(isolate_map(&[("bar", IsolateValue::Label("beta".into()))])),
-                config: Some(
-                    serde_yaml_ng::to_value(vec![EntryOptions {
-                        name: "bar".to_string(),
-                        config: Some(bar_value_config("beta")),
-                        ..opts("", "bar")
-                    }])
-                    .unwrap(),
-                ),
-                ..group_opts("", vec![])
-            },
-            None,
-            0,
-        );
+        let alpha = tree
+            .create(
+                EntryOptions {
+                    isolate: Some(isolate_map(&[("bar", IsolateValue::Flag(true))])),
+                    config: Some(
+                        serde_yaml_ng::to_value(vec![EntryOptions {
+                            name: "bar".to_string(),
+                            config: Some(bar_value_config("alpha")),
+                            ..opts("", "bar")
+                        }])
+                        .unwrap(),
+                    ),
+                    ..group_opts("", vec![])
+                },
+                None,
+                0,
+            )
+            .await;
+        let beta = tree
+            .create(
+                EntryOptions {
+                    isolate: Some(isolate_map(&[("bar", IsolateValue::Label("beta".into()))])),
+                    config: Some(
+                        serde_yaml_ng::to_value(vec![EntryOptions {
+                            name: "bar".to_string(),
+                            config: Some(bar_value_config("beta")),
+                            ..opts("", "bar")
+                        }])
+                        .unwrap(),
+                    ),
+                    ..group_opts("", vec![])
+                },
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
 
-        let foo_alpha = tree.create(opts("", "foo"), Some(&alpha.id()), 0);
-        let foo_beta = tree.create(opts("", "foo"), Some(&beta.id()), 0);
+        let foo_alpha = tree.create(opts("", "foo"), Some(&alpha.id()), 0).await;
+        let foo_beta = tree.create(opts("", "foo"), Some(&beta.id()), 0).await;
         // A local-realm injector inside alpha sees no bar at all.
-        let foo_local = tree.create(
-            EntryOptions {
-                isolate: Some(isolate_map(&[("bar", IsolateValue::Flag(true))])),
-                ..opts("", "foo")
-            },
-            Some(&alpha.id()),
-            0,
-        );
+        let foo_local = tree
+            .create(
+                EntryOptions {
+                    isolate: Some(isolate_map(&[("bar", IsolateValue::Flag(true))])),
+                    ..opts("", "foo")
+                },
+                Some(&alpha.id()),
+                0,
+            )
+            .await;
         tree.await_tree().await;
         assert_eq!(
             applied.load(Ordering::SeqCst),
@@ -517,7 +535,8 @@ async fn isolate_change_provider_restarts_dependents() {
             },
             None,
             0,
-        );
+        )
+        .await;
         tree.create(
             EntryOptions {
                 isolate: Some(isolate_map(&[("bar", IsolateValue::Label("beta".into()))])),
@@ -526,22 +545,25 @@ async fn isolate_change_provider_restarts_dependents() {
             },
             None,
             0,
-        );
+        )
+        .await;
         // The TS special cases create the group by name only (no
         // `group: true`), so an isolate update does not restart the
         // subtree.
-        let group = tree.create(
-            EntryOptions {
-                name: "@cordisjs/plugin-group".to_string(),
-                config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
-                isolate: Some(isolate_map(&[("bar", IsolateValue::Label("alpha".into()))])),
-                ..opts("", "@cordisjs/plugin-group")
-            },
-            None,
-            0,
-        );
+        let group = tree
+            .create(
+                EntryOptions {
+                    name: "@cordisjs/plugin-group".to_string(),
+                    config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
+                    isolate: Some(isolate_map(&[("bar", IsolateValue::Label("alpha".into()))])),
+                    ..opts("", "@cordisjs/plugin-group")
+                },
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
-        let id = tree.create(opts("", "foo"), Some(&group.id()), 0);
+        let id = tree.create(opts("", "foo"), Some(&group.id()), 0).await;
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert_eq!(disposed.load(Ordering::SeqCst), 0);
@@ -585,32 +607,38 @@ async fn isolate_change_injector_switches_dependents() {
         );
         let tree = loader.tree_handle();
 
-        let alpha = tree.create(
-            EntryOptions {
-                isolate: Some(isolate_map(&[("bar", IsolateValue::Label("alpha".into()))])),
-                ..opts("", "foo")
-            },
-            None,
-            0,
-        );
-        let beta = tree.create(
-            EntryOptions {
-                isolate: Some(isolate_map(&[("bar", IsolateValue::Label("beta".into()))])),
-                ..opts("", "foo")
-            },
-            None,
-            0,
-        );
-        let group = tree.create(
-            EntryOptions {
-                name: "@cordisjs/plugin-group".to_string(),
-                config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
-                isolate: Some(isolate_map(&[("bar", IsolateValue::Label("alpha".into()))])),
-                ..opts("", "@cordisjs/plugin-group")
-            },
-            None,
-            0,
-        );
+        let alpha = tree
+            .create(
+                EntryOptions {
+                    isolate: Some(isolate_map(&[("bar", IsolateValue::Label("alpha".into()))])),
+                    ..opts("", "foo")
+                },
+                None,
+                0,
+            )
+            .await;
+        let beta = tree
+            .create(
+                EntryOptions {
+                    isolate: Some(isolate_map(&[("bar", IsolateValue::Label("beta".into()))])),
+                    ..opts("", "foo")
+                },
+                None,
+                0,
+            )
+            .await;
+        let group = tree
+            .create(
+                EntryOptions {
+                    name: "@cordisjs/plugin-group".to_string(),
+                    config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
+                    isolate: Some(isolate_map(&[("bar", IsolateValue::Label("alpha".into()))])),
+                    ..opts("", "@cordisjs/plugin-group")
+                },
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
         tree.create(
             EntryOptions {
@@ -620,7 +648,8 @@ async fn isolate_change_injector_switches_dependents() {
             },
             Some(&group.id()),
             0,
-        );
+        )
+        .await;
         tree.await_tree().await;
         assert_eq!(
             applied.load(Ordering::SeqCst),
@@ -670,29 +699,33 @@ async fn isolate_nested_realms_no_change() {
         // The TS nested-realms case builds groups by name only (no
         // `group: true`), so an isolate update does not restart the
         // subtree.
-        let outer = tree.create(
-            EntryOptions {
-                name: "@cordisjs/plugin-group".to_string(),
-                config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
-                ..opts("", "@cordisjs/plugin-group")
-            },
-            None,
-            0,
-        );
+        let outer = tree
+            .create(
+                EntryOptions {
+                    name: "@cordisjs/plugin-group".to_string(),
+                    config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
+                    ..opts("", "@cordisjs/plugin-group")
+                },
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
-        let inner = tree.create(
-            EntryOptions {
-                name: "@cordisjs/plugin-group".to_string(),
-                config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
-                isolate: Some(isolate_map(&[(
-                    "bar",
-                    IsolateValue::Label("custom".into()),
-                )])),
-                ..opts("", "@cordisjs/plugin-group")
-            },
-            Some(&outer.id()),
-            0,
-        );
+        let inner = tree
+            .create(
+                EntryOptions {
+                    name: "@cordisjs/plugin-group".to_string(),
+                    config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
+                    isolate: Some(isolate_map(&[(
+                        "bar",
+                        IsolateValue::Label("custom".into()),
+                    )])),
+                    ..opts("", "@cordisjs/plugin-group")
+                },
+                Some(&outer.id()),
+                0,
+            )
+            .await;
         tree.await_tree().await;
         tree.create(
             EntryOptions {
@@ -702,19 +735,22 @@ async fn isolate_nested_realms_no_change() {
             },
             Some(&inner.id()),
             0,
-        );
-        let alpha = tree.create(
-            EntryOptions {
-                isolate: Some(isolate_map(&[(
-                    "bar",
-                    IsolateValue::Label("custom".into()),
-                )])),
-                ..opts("", "foo")
-            },
-            None,
-            0,
-        );
-        let beta = tree.create(opts("", "foo"), Some(&inner.id()), 0);
+        )
+        .await;
+        let alpha = tree
+            .create(
+                EntryOptions {
+                    isolate: Some(isolate_map(&[(
+                        "bar",
+                        IsolateValue::Label("custom".into()),
+                    )])),
+                    ..opts("", "foo")
+                },
+                None,
+                0,
+            )
+            .await;
+        let beta = tree.create(opts("", "foo"), Some(&inner.id()), 0).await;
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 2);
         assert_eq!(
@@ -769,16 +805,18 @@ async fn isolate_transfer_between_realms() {
         );
         let tree = loader.tree_handle();
 
-        let group = tree.create(
-            EntryOptions {
-                isolate: Some(isolate_map(&[("bar", IsolateValue::Flag(true))])),
-                ..group_opts("", vec![])
-            },
-            None,
-            0,
-        );
-        let provider = tree.create(opts("", "bar"), None, 0);
-        let injector = tree.create(opts("", "foo"), None, 0);
+        let group = tree
+            .create(
+                EntryOptions {
+                    isolate: Some(isolate_map(&[("bar", IsolateValue::Flag(true))])),
+                    ..group_opts("", vec![])
+                },
+                None,
+                0,
+            )
+            .await;
+        let provider = tree.create(opts("", "bar"), None, 0).await;
+        let injector = tree.create(opts("", "foo"), None, 0).await;
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert_eq!(disposed.load(Ordering::SeqCst), 0);

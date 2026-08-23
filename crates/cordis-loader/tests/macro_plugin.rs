@@ -53,7 +53,7 @@ async fn macro_plugin_validates_config_and_provides() {
         loader.register_so_plugin(&plugin).expect("register");
 
         let tree = loader.tree_handle();
-        let bad = tree.create(opts(""), None, 0);
+        let bad = tree.create(opts(""), None, 0).await;
         tree.await_tree().await;
         let bad_fiber = bad.fiber.lock().clone().expect("fiber created");
         assert_eq!(
@@ -62,7 +62,7 @@ async fn macro_plugin_validates_config_and_provides() {
             "empty greeting must be rejected by plugin_validate_config"
         );
 
-        let entry = tree.create(opts("hi"), None, 0);
+        let entry = tree.create(opts("hi"), None, 0).await;
         tree.await_tree().await;
         let fiber = entry.fiber.lock().clone().expect("fiber created");
         assert_eq!(fiber.state(), FiberState::Active);

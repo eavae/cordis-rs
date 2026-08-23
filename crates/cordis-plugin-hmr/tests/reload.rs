@@ -47,7 +47,7 @@ async fn entry_reload_reapplies_with_new_plugin() {
             Arc::new(next)
         });
         let tree = loader.tree_handle();
-        let entry = tree.create(opts("p"), None, 0);
+        let entry = tree.create(opts("p"), None, 0).await;
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         let config_before = entry.options.lock().config.clone();
@@ -86,7 +86,7 @@ async fn reload_rolls_back_on_failure() {
             Arc::new(next)
         });
         let tree = loader.tree_handle();
-        let entry = tree.create(opts("p"), None, 0);
+        let entry = tree.create(opts("p"), None, 0).await;
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
 

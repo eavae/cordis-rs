@@ -340,7 +340,12 @@ impl EntryTree {
     }
 
     /// Creates an entry under a parent group (mirrors `tree.create`).
-    pub fn create(
+    ///
+    /// Resolves once the entry is committed and its fiber is *registered*
+    /// (plugin imported, fiber created), mirroring the TS `create`, which
+    /// awaits the registration step of `entry.init`. Full settle (apply,
+    /// pending injects, disposers) is tracked by [`EntryTree::await_tree`].
+    pub async fn create(
         self: &Arc<Self>,
         options: EntryOptions,
         parent: Option<&str>,
@@ -385,13 +390,41 @@ impl EntryTree {
         };
         self.write();
         entry.update(PartialEntryOptions::from_options(&options), true, false);
-        entry.init_task.store(true, Ordering::Release);
-        let this = entry.clone();
-        tokio::task::spawn(async move {
-            this.init_inner().await;
-            this.init_task.store(false, Ordering::Release);
-        });
+        self.ensure_registered(&entry);
         entry
+    }
+
+    /// Registers the entry's fiber synchronously (so `create` resolves with
+    /// an initialized entry) and hands the settle bookkeeping to a
+    /// background task. Single-flight via `init_task`: only the first caller
+    /// may own the init for an entry at a time.
+    fn ensure_registered(self: &Arc<Self>, entry: &Arc<Entry>) {
+        if entry.init_task.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let Some(fiber) = entry.prepare_fiber() else {
+            entry.init_task.store(false, Ordering::Release);
+            self.tasks_notify.notify_waiters();
+            return;
+        };
+        let tree = self.clone();
+        let entry = entry.clone();
+        tokio::task::spawn(async move {
+            tree.await_init_settle(&entry, fiber).await;
+        });
+    }
+
+    /// Schedules a deferred init for `entry` unless one is already pending
+    /// or running. Used by lifecycle side effects (moves, updates) that must
+    /// not register the fiber inline.
+    fn schedule_init(self: &Arc<Self>, entry: &Arc<Entry>) {
+        if entry.init_task.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let entry = entry.clone();
+        tokio::task::spawn(async move {
+            entry.init_inner().await;
+        });
     }
 
     /// Removes an entry (mirrors `tree.remove`).
@@ -598,7 +631,6 @@ impl EntryTree {
                     (old != new).then_some((name, old, new))
                 })
                 .collect();
-
             if !changed.is_empty() {
                 // The realm changed: restart the moved entry's fiber (clear
                 // it first so the loader's self-dispose hook stays silent).
@@ -608,8 +640,6 @@ impl EntryTree {
                 let fiber = entry.fiber.lock().clone();
                 *entry.fiber.lock() = None;
                 if !entry.disabled() && entry.options.lock().group != Some(true) {
-                    entry.init_task.store(true, Ordering::Release);
-                    let this = entry.clone();
                     let notify: Vec<(String, Vec<cordis_core::Label>)> = changed
                         .iter()
                         .map(|(name, old, new)| {
@@ -623,13 +653,15 @@ impl EntryTree {
                             (name.clone(), labels)
                         })
                         .collect();
-                    tokio::task::spawn(async move {
-                        this.init_inner().await;
-                        this.init_task.store(false, Ordering::Release);
-                        for (name, labels) in notify {
-                            let _ = this.ctx.notify_with_labels(&name, &labels);
-                        }
-                    });
+                    if !entry.init_task.swap(true, Ordering::AcqRel) {
+                        let this = entry.clone();
+                        tokio::task::spawn(async move {
+                            this.init_inner().await;
+                            for (name, labels) in notify {
+                                let _ = this.ctx.notify_with_labels(&name, &labels);
+                            }
+                        });
+                    }
                 }
                 fiber
             } else if entry.disabled() {
@@ -637,12 +669,7 @@ impl EntryTree {
                 *entry.fiber.lock() = None;
                 fiber
             } else if entry.fiber.lock().is_none() && entry.options.lock().group != Some(true) {
-                entry.init_task.store(true, Ordering::Release);
-                let this = entry.clone();
-                tokio::task::spawn(async move {
-                    this.init_inner().await;
-                    this.init_task.store(false, Ordering::Release);
-                });
+                self.schedule_init(&entry);
                 None
             } else {
                 None
@@ -664,12 +691,7 @@ impl EntryTree {
             && !entry.disabled()
             && entry.options.lock().disabled != Some(true)
         {
-            entry.init_task.store(true, Ordering::Release);
-            let this = entry;
-            tokio::task::spawn(async move {
-                this.init_inner().await;
-                this.init_task.store(false, Ordering::Release);
-            });
+            entry.tree.schedule_init(&entry);
         }
     }
 
@@ -708,6 +730,27 @@ impl EntryTree {
                 }
                 notified.await;
             }
+        }
+    }
+
+    /// Awaits a registered fiber's inertia, then performs the settle
+    /// bookkeeping (task count, init flag, notifications). Mirrors the TS
+    /// `entry.init()` continuation, which fires `fiber.await().finally(...)`
+    /// without blocking `create` on pending injects.
+    pub(crate) async fn await_init_settle(self: &Arc<Self>, entry: &Arc<Entry>, fiber: Arc<Fiber>) {
+        let result = fiber.wait().await.map_err(|error| error.to_string());
+        self.tasks.fetch_sub(1, Ordering::AcqRel);
+        self.tasks_notify.notify_waiters();
+        if let Err(error) = result {
+            entry.ctx.logger().error(error);
+        }
+        // The current init task is finishing; clear its flag so the settle
+        // check below sees a quiet tree (mirrors the TS `entry.init`, which
+        // notifies `loader` once all tasks settle).
+        entry.init_task.store(false, Ordering::Release);
+        self.tasks_notify.notify_waiters();
+        if self.get_tasks() == 0 {
+            let _ = entry.ctx.notify("loader");
         }
     }
 
@@ -1336,8 +1379,8 @@ impl Entry {
         }
     }
 
-    /// Ungated initialization used by `create` (the pending flag is set by
-    /// the caller).
+    /// Ungated initialization: registers the fiber and awaits its settle.
+    /// Used by deferred init paths (`schedule_init`, `Entry::init`).
     pub(crate) async fn init_inner(self: &Arc<Self>) {
         // The entry may have been detached (removed) while this init task
         // was pending; never start a fiber on an entry that is no longer in
@@ -1348,20 +1391,7 @@ impl Entry {
             self.tree.tasks_notify.notify_waiters();
             return;
         };
-        let result = fiber.wait().await.map_err(|error| error.to_string());
-        self.tree.tasks.fetch_sub(1, Ordering::AcqRel);
-        self.tree.tasks_notify.notify_waiters();
-        if let Err(error) = result {
-            self.ctx.logger().error(error);
-        }
-        // The current init task is finishing; clear its flag so the settle
-        // check below sees a quiet tree (mirrors the TS `entry.init`, which
-        // notifies `loader` once all tasks settle).
-        self.init_task.store(false, Ordering::Release);
-        self.tree.tasks_notify.notify_waiters();
-        if self.tree.get_tasks() == 0 {
-            let _ = self.ctx.notify("loader");
-        }
+        self.tree.await_init_settle(self, fiber).await;
     }
 
     /// Creates the entry's fiber under its lifecycle lock: the detached
@@ -1372,6 +1402,14 @@ impl Entry {
     fn prepare_fiber(self: &Arc<Self>) -> Option<Arc<Fiber>> {
         let _guard = self.lifecycle.lock();
         if self.disabled() || self.detached.load(Ordering::Acquire) {
+            return None;
+        }
+        // Single-flight init: deferred inits (`schedule_init`) and a
+        // concurrent create on the same entry may race here. The lifecycle
+        // lock makes the fiber check atomic with fiber creation, so only one
+        // task ever registers the plugin (a second task sees the fiber and
+        // no-ops instead of double-applying).
+        if self.fiber.lock().is_some() {
             return None;
         }
         // The plugin is always resolved by `options.name` (mirrors the TS
@@ -1427,10 +1465,16 @@ impl Entry {
 
 impl std::fmt::Debug for Entry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Snapshot the fields before formatting: the `options` lock guard
+        // must not outlive the statement (it would self-deadlock when
+        // `disabled()` re-locks `options`).
+        let id = self.id();
+        let name = self.options.lock().name.clone();
+        let disabled = self.disabled();
         f.debug_struct("Entry")
-            .field("id", &self.id())
-            .field("name", &self.options.lock().name)
-            .field("disabled", &self.disabled())
+            .field("id", &id)
+            .field("name", &name)
+            .field("disabled", &disabled)
             .finish()
     }
 }

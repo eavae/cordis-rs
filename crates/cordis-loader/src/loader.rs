@@ -262,7 +262,15 @@ impl Loader {
             inject: Vec::new(),
             apply: Arc::new(move |ctx: &Context, config: &Arc<dyn Any + Send + Sync>| {
                 let fiber = ctx.fiber().clone();
-                if let Some(entry) = loader.find_entry_for_fiber(&fiber) {
+                // `find_entry_for_fiber` can race the registration: the
+                // apply task is spawned inside `registry_plugin`, before
+                // `prepare_fiber` publishes `entry.fiber`. The fiber's
+                // parent context is the entry's own context and is stable
+                // from creation, so the parent lookup closes the window.
+                if let Some(entry) = loader
+                    .find_entry_for_parent(&fiber)
+                    .or_else(|| loader.find_entry_for_fiber(&fiber))
+                {
                     let configs: Vec<EntryOptions> = match config
                         .downcast_ref::<serde_yaml_ng::Value>()
                     {

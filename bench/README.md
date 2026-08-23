@@ -42,10 +42,12 @@ not the whole story:
 - **Threading.** Rust runs on a multi-threaded tokio runtime (W workers);
   JS runs on one event loop. `parallel_create` on the Rust side shows how
   the tree scales with W; on the JS side it only measures interleaving.
-- **Create semantics.** JS `create()` is async and resolves *after* the
-  entry's init settles; the Rust `create()` returns immediately and init is
-  dispatched to a worker. The end-to-end measurement keeps both comparable,
-  but per-call latency is not directly comparable.
+- **Create semantics.** JS `create()` resolves after the entry's fiber is
+  *registered* (it does not wait for pending injects or the apply to
+  settle); the Rust `create()` is now async and mirrors that: it commits the
+  entry and registers the fiber before resolving, while full settle is
+  tracked by `await_tree`. The end-to-end measurement keeps both
+  comparable, but per-call latency is not directly comparable.
 - **Moves.** The Rust `move_entry` re-resolves the full entry path inside
   the CAS and re-parents the context chain on every move; JS `update()`
   resolves the entry once and splices options. This makes the Rust move

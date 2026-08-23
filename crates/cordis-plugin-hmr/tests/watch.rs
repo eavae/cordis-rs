@@ -181,7 +181,8 @@ async fn include_config_refresh() {
             },
             None,
             0,
-        );
+        )
+        .await;
         tree.await_tree().await;
         assert_eq!(
             root.get_str("greeting")

@@ -38,9 +38,10 @@ JS 仓库默认取 `$HOME/codespace/cordis`，可用 `JS_CORDIS_ROOT` 覆盖。
 - **线程模型。** Rust 跑在多线程 tokio runtime 上（W 个 worker）；JS 只有
   一个事件循环。Rust 的 `parallel_create` 展示树随 W 的扩展性；JS 侧只
   体现交错。
-- **create 语义。** JS `create()` 是异步的，在 entry 的 init 收敛后才
-  resolve；Rust `create()` 立即返回，init 派发给 worker。端到端口径让两
-  者可比，但单次调用延迟不可直接比较。
+- **create 语义。** JS `create()` 在 entry 的 fiber **注册完成**后 resolve
+  （不等 pending inject 或 apply 收敛）；Rust `create()` 现已改为 async，
+  与之对齐：提交 entry 并注册 fiber 后返回，完整收敛由 `await_tree`
+  跟踪。端到端口径让两者可比，但单次调用延迟不可直接比较。
 - **move。** Rust `move_entry` 在 CAS 内按完整路径重新解析，并且每次移动
   都重建 context 链；JS `update()` 解析一次 entry 对象后直接改。Rust 单
   次 move 更重，`mixed` 负载会体现这一点。

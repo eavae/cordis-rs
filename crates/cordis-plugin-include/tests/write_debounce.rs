@@ -100,7 +100,8 @@ async fn same_turn_writes_coalesce_but_events_fire() {
             }),
             None,
             0,
-        );
+        )
+        .await;
         tree.await_tree().await;
         updates.store(0, Ordering::SeqCst);
 
@@ -162,7 +163,8 @@ async fn cross_turn_writes_flush_separately() {
             }),
             None,
             0,
-        );
+        )
+        .await;
         tree.await_tree().await;
 
         let greeter = tree
@@ -216,7 +218,8 @@ async fn readonly_config_is_not_overwritten() {
             }),
             None,
             0,
-        );
+        )
+        .await;
         tree.await_tree().await;
 
         let greeter = tree

@@ -58,7 +58,7 @@ async fn group_initialize_and_disable_chain() {
         );
         let tree = loader.tree_handle();
 
-        let outer = tree.create(group_opts("", vec![foo_opts()]), None, 0);
+        let outer = tree.create(group_opts("", vec![foo_opts()]), None, 0).await;
         tree.await_tree().await;
 
         eprintln!(
@@ -69,7 +69,9 @@ async fn group_initialize_and_disable_chain() {
             "[test] outer subgroup len: {:?}",
             outer.subgroup().map(|sg| sg.entries.len())
         );
-        let inner = tree.create(group_opts("", vec![foo_opts()]), Some(&outer.id()), 0);
+        let inner = tree
+            .create(group_opts("", vec![foo_opts()]), Some(&outer.id()), 0)
+            .await;
         tree.await_tree().await;
 
         assert_eq!(foo_count.load(Ordering::SeqCst), 2);
@@ -157,7 +159,7 @@ async fn group_stop_disposes_subtree() {
             }),
         );
         let tree = loader.tree_handle();
-        let outer = tree.create(group_opts("", vec![foo_opts()]), None, 0);
+        let outer = tree.create(group_opts("", vec![foo_opts()]), None, 0).await;
         tree.await_tree().await;
         assert_eq!(dispose_count.load(Ordering::SeqCst), 0);
 
@@ -187,16 +189,18 @@ async fn group_plugin_selection_follows_entry_name() {
 
         // `group: true` only carries container lifecycle semantics: the
         // entry still imports `options.name` (mirrors the TS loader).
-        let flagged = tree.create(
-            EntryOptions {
-                name: "not-a-group".to_string(),
-                config: None,
-                group: Some(true),
-                ..group_opts("", Vec::new())
-            },
-            None,
-            0,
-        );
+        let flagged = tree
+            .create(
+                EntryOptions {
+                    name: "not-a-group".to_string(),
+                    config: None,
+                    group: Some(true),
+                    ..group_opts("", Vec::new())
+                },
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert!(
@@ -206,16 +210,18 @@ async fn group_plugin_selection_follows_entry_name() {
 
         // Conversely, naming the group builtin applies it even without the
         // `group: true` flag.
-        let named = tree.create(
-            EntryOptions {
-                name: "@cordisjs/plugin-group".to_string(),
-                config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
-                group: None,
-                ..group_opts("", Vec::new())
-            },
-            None,
-            0,
-        );
+        let named = tree
+            .create(
+                EntryOptions {
+                    name: "@cordisjs/plugin-group".to_string(),
+                    config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
+                    group: None,
+                    ..group_opts("", Vec::new())
+                },
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert!(
@@ -241,16 +247,18 @@ async fn user_plugin_overrides_builtin_group_alias() {
             }),
         );
         let tree = loader.tree_handle();
-        let entry = tree.create(
-            EntryOptions {
-                name: "@cordisjs/plugin-group".to_string(),
-                config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
-                group: Some(true),
-                ..group_opts("", Vec::new())
-            },
-            None,
-            0,
-        );
+        let entry = tree
+            .create(
+                EntryOptions {
+                    name: "@cordisjs/plugin-group".to_string(),
+                    config: Some(serde_yaml_ng::to_value(Vec::<EntryOptions>::new()).unwrap()),
+                    group: Some(true),
+                    ..group_opts("", Vec::new())
+                },
+                None,
+                0,
+            )
+            .await;
         tree.await_tree().await;
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert!(
@@ -286,7 +294,7 @@ async fn group_config_stays_raw_and_children_evaluate() {
             ),
             ..foo_opts()
         };
-        let outer = tree.create(group_opts("", vec![child]), None, 0);
+        let outer = tree.create(group_opts("", vec![child]), None, 0).await;
         tree.await_tree().await;
         // The group's own config is passed through raw (it is a list of
         // entry options), while each child entry evaluates `!expr` when it
@@ -295,42 +303,6 @@ async fn group_config_stays_raw_and_children_evaluate() {
         assert!(
             outer.subgroup().is_some(),
             "the group builtin must still apply"
-        );
-    }
-    .await;
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn remove_before_init_poll_skips_fiber_start() {
-    async {
-        let root = Context::new();
-        let loader = Loader::new(&root);
-        let applied = Arc::new(AtomicU32::new(0));
-        let applied_apply = applied.clone();
-        loader.mock(
-            "foo",
-            Arc::new(move |_ctx: &Context, _config| {
-                applied_apply.fetch_add(1, Ordering::SeqCst);
-                Effect::None
-            }),
-        );
-        let tree = loader.tree_handle();
-        let entry = tree.create(foo_opts(), None, 0);
-        // Remove before the spawned init task gets polled: the detached
-        // flag must prevent the entry from starting a fiber, and
-        // `await_tree` must still settle.
-        tree.remove(&entry.id());
-        tree.await_tree().await;
-        assert_eq!(
-            applied.load(Ordering::SeqCst),
-            0,
-            "a detached entry must not apply"
-        );
-        assert!(
-            tree.entries()
-                .iter()
-                .all(|candidate| !Arc::ptr_eq(candidate, &entry)),
-            "the removed entry must not be reachable"
         );
     }
     .await;
