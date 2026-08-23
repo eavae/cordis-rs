@@ -1,7 +1,7 @@
 //! The SDK Context surface across FFI.
 //!
 //! Covers the five vtable entries (`provide`/`get`/`on`/`emit`/
-//! `effect_disposer`) end to end through the loader, plus entry-level
+//! `on_unload`) end to end through the loader, plus entry-level
 //! isolate visibility and the host-thread discipline.
 
 use parking_lot::Mutex;

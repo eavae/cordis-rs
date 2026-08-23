@@ -21,7 +21,7 @@
 当前版本:`PLUGIN_API_VERSION = 5`。
 
 - v2:入口协议 + async 桥(`log`/`spawn`)。
-- v3:vtable 新增 `provide`/`get`/`on`/`emit`/`effect_disposer` 五个 Context 桥入口。
+- v3:vtable 新增 `provide`/`get`/`on`/`emit`/`on_unload` 五个 Context 桥入口。
 - v4:async 桥迁移到 `async-ffi`——`spawn` 交给 host 的不再是手写的
   boxed future + 共享引用计数 waker cell,而是一个 `FfiFuture<()>`
   (`#[repr(C)]` 句柄,内含 poll/drop 函数指针)。
@@ -71,7 +71,7 @@ pub struct HostVtable {
     pub get: HostGet,                                        // 读取服务
     pub on: HostOn,                                          // 注册事件监听
     pub emit: HostEmit,                                      // 发送事件
-    pub effect_disposer: HostEffectDisposer,                 // 注册 fiber disposer
+    pub on_unload: HostOnUnload,                             // 注册卸载回调
     pub data: *mut c_void,                                   // host runtime 句柄
     pub host_version: u32,                                   // host ABI 版本
 }
@@ -85,7 +85,7 @@ pub struct HostVtable {
 | `get` | `fn(handle, name) -> *const c_char` | 读回服务,序列化为 JSON 字符串;缺失或不可序列化返回 null |
 | `on` | `fn(handle, event, callback) -> *mut c_void` | 注册监听;返回 host 持有的不透明 listener 句柄;随 fiber 卸载自动移除 |
 | `emit` | `fn(handle, event, payload_json)` | 发送事件;`payload_json` 为 JSON 数组(事件参数) |
-| `effect_disposer` | `fn(handle, disposer_fn)` | 在插件当前 fiber 上注册 disposer;卸载时按注册逆序执行 |
+| `on_unload` | `fn(handle, unload_callback)` | 在插件当前 fiber 上注册卸载回调;卸载时按注册逆序执行 |
 
 插件侧统一通过 SDK 的 `ContextBridge` 调用这些入口:
 
@@ -99,7 +99,7 @@ unsafe extern "C" fn plugin_apply(handle: *mut PluginHandle, config: *const c_ch
     bridge.provide("greeting", "\"hello\"").unwrap();
     let _ = bridge.get("greeting");                    // Some("\"hello\"")
     bridge.on("demo/event", on_demo_event).unwrap();
-    bridge.effect_disposer(disposer);
+    bridge.on_unload(disposer);
     bridge.emit("demo/event", "[\"hi\"]");
     0
 }
@@ -146,7 +146,7 @@ vtable 暴露两个 host 拥有的异步服务,让插件代码使用 host 运行
 `plugin_apply` 以及 host 回调插件的事件监听/disposer 时,host 在调用前压入一个**会话**:
 把插件 `handle` 与当前 fiber 的 `Context` 绑定。vtable 入口按传入的 `handle`
 找到最内层匹配会话,再在对应的 `Context` 上执行 `provide`/`get`/`on`/`emit`/
-`effect_disposer`。
+`on_unload`。
 
 要点:
 
@@ -156,7 +156,7 @@ vtable 暴露两个 host 拥有的异步服务,让插件代码使用 host 运行
 - 会话只在 host 线程存在;从其他线程调用 vtable 入口会静默失败(`provide` 返回非 0、
   `get` 返回 null、`on` 返回 null)。
 - **异步限制**:`spawn` 的任务由 host runtime 驱动,但任务体运行在会话之外;
-  插件不应在 spawn 出的异步代码里调用 `provide`/`get`/`on`/`emit`/`effect_disposer`。
+  插件不应在 spawn 出的异步代码里调用 `provide`/`get`/`on`/`emit`/`on_unload`。
   需要跨异步使用数据时,应在 apply/回调里先 `get` 拷贝出来,或注册好监听。
 
 ## 4. 句柄生命周期
@@ -218,7 +218,7 @@ host 任务为 `Send`,运行在 tokio worker 池上(多线程化计划阶段 2):
 | `ctx.get(name)` | `bridge.get(name) -> Option<String>` | 只读回 JSON 数据服务 |
 | `ctx.on(event, cb)` | `bridge.on(event, callback)` | 回调签名 `fn(handle, args_json)` |
 | `ctx.emit(event, ...args)` | `bridge.emit(event, args_json)` | 参数为 JSON 数组 |
-| `Effect::Disposer(d)` | `bridge.effect_disposer(fn)` | 随 fiber 卸载按逆序执行 |
+| `Effect::Disposer(d)` | `bridge.on_unload(fn)` | 随 fiber 卸载按逆序执行 |
 | `ctx.logger()` | `bridge.log(message)` | 仅字符串日志,无结构化 logger(低层:vtable `log`) |
 | `tokio::task::spawn_local` | `bridge.spawn(future)` | 异步任务交给 host runtime(低层:`spawn(vtable, future)`) |
 | `tokio::time::sleep` | `bridge.sleep(duration)` | host 定时器;drop 即取消(低层:`sleep(vtable, duration)`) |

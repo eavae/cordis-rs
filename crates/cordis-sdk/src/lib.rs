@@ -58,7 +58,7 @@
 //! through the [`ContextBridge`]: services ([`provide`](ContextBridge::provide) /
 //! [`get`](ContextBridge::get)), events ([`on`](ContextBridge::on) /
 //! [`emit`](ContextBridge::emit)), fiber-bound disposers
-//! ([`effect_disposer`](ContextBridge::effect_disposer)), logging
+//! ([`on_unload`](ContextBridge::on_unload)), logging
 //! ([`log`](ContextBridge::log)) and async work
 //! ([`spawn`](ContextBridge::spawn), [`sleep`](ContextBridge::sleep),
 //! [`spawn_blocking`](ContextBridge::spawn_blocking),
@@ -76,8 +76,8 @@ pub use cordis_macros::{inject, service};
 
 pub mod abi;
 pub use abi::{
-    ContextBridge, HostVtable, Interval, PLUGIN_API_VERSION, PluginDisposer, PluginEventCallback,
-    PluginHandle, Spawned, sleep, spawn, spawn_blocking, timeout,
+    ContextBridge, HostVtable, Interval, PLUGIN_API_VERSION, PluginEventCallback, PluginHandle,
+    PluginUnloadCallback, Spawned, sleep, spawn, spawn_blocking, timeout,
 };
 #[cfg(feature = "abi-exports")]
 pub use abi::{plugin_api_version, plugin_create, plugin_dispose};
@@ -134,9 +134,9 @@ mod tests {
     ) {
     }
 
-    unsafe extern "C" fn noop_effect_disposer(
+    unsafe extern "C" fn noop_on_unload(
         _handle: *mut PluginHandle,
-        _disposer: super::PluginDisposer,
+        _callback: super::PluginUnloadCallback,
     ) {
     }
 
@@ -154,7 +154,7 @@ mod tests {
             get: noop_get,
             on: noop_on,
             emit: noop_emit,
-            effect_disposer: noop_effect_disposer,
+            on_unload: noop_on_unload,
             data: std::ptr::null_mut(),
             host_version: PLUGIN_API_VERSION,
         };

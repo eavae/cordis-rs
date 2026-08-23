@@ -21,7 +21,7 @@ use std::sync::{Arc, LazyLock};
 use parking_lot::Mutex;
 
 use cordis_core::{Context, Effect, EventCallback, EventOptions, WaterfallNext, sync_disposer};
-use cordis_sdk::{PluginDisposer, PluginEventCallback, PluginHandle};
+use cordis_sdk::{PluginEventCallback, PluginHandle, PluginUnloadCallback};
 
 /// A plugin handle pointer that is `Send + Sync` under the plugin Send
 /// contract: the pointer is only dereferenced through the vtable while the
@@ -355,20 +355,20 @@ pub unsafe extern "C" fn host_emit(
     }
 }
 
-/// vtable `effect_disposer`: registers a fiber-bound disposer that runs when
+/// vtable `on_unload`: registers a plugin cleanup callback that runs when
 /// the plugin's fiber unloads (reverse registration order), with a session
 /// pushed for the plugin.
 ///
 /// # Safety
 ///
-/// `handle` must be the plugin handle of the current host call; `disposer`
+/// `handle` must be the plugin handle of the current host call; `callback`
 /// must be a valid plugin function pointer for the plugin's lifetime.
-pub unsafe extern "C" fn host_effect_disposer(handle: *mut PluginHandle, disposer: PluginDisposer) {
+pub unsafe extern "C" fn host_on_unload(handle: *mut PluginHandle, callback: PluginUnloadCallback) {
     let Some(ctx) = session_ctx(handle) else {
         return;
     };
     let ctx_for_dispose = ctx.clone();
-    let disposer_fn = disposer;
+    let callback_fn = callback;
     let handle = PluginHandlePtr(handle);
     let disposer_outer = sync_disposer(move || {
         let handle = handle.get();
@@ -380,16 +380,12 @@ pub unsafe extern "C" fn host_effect_disposer(handle: *mut PluginHandle, dispose
             return;
         }
         with_session(handle, &ctx_for_dispose, || {
-            // SAFETY: the plugin promised the disposer is valid for its
+            // SAFETY: the plugin promised the callback is valid for its
             // lifetime and the handle is live (checked above).
-            unsafe { disposer_fn(handle) };
+            unsafe { callback_fn(handle) };
         });
     });
-    if let Err(error) = ctx.effect(
-        || Effect::Disposer(disposer_outer),
-        "cordis.so.effect_disposer",
-    ) {
-        ctx.logger()
-            .error(format!("effect_disposer failed: {error}"));
+    if let Err(error) = ctx.effect(|| Effect::Disposer(disposer_outer), "cordis.so.on_unload") {
+        ctx.logger().error(format!("on_unload failed: {error}"));
     }
 }

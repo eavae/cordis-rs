@@ -25,7 +25,7 @@ Current version: `PLUGIN_API_VERSION = 5`.
 
 - v2: entry protocol + async bridge (`log`/`spawn`).
 - v3: the vtable gains five Context bridge entries:
-  `provide`/`get`/`on`/`emit`/`effect_disposer`.
+  `provide`/`get`/`on`/`emit`/`on_unload`.
 - v4: the async bridge moves to `async-ffi` — `spawn` hands the host an
   `FfiFuture<()>` (a `#[repr(C)]` handle with poll/drop function pointers)
   instead of a hand-rolled boxed future with a shared refcounted waker cell.
@@ -84,7 +84,7 @@ pub struct HostVtable {
     pub get: HostGet,                                        // read a service
     pub on: HostOn,                                          // register an event listener
     pub emit: HostEmit,                                      // emit an event
-    pub effect_disposer: HostEffectDisposer,                 // register a fiber disposer
+    pub on_unload: HostOnUnload,                             // register an unload callback
     pub data: *mut c_void,                                   // host runtime handle
     pub host_version: u32,                                   // host ABI version
 }
@@ -98,7 +98,7 @@ pub struct HostVtable {
 | `get` | `fn(handle, name) -> *const c_char` | Reads a service back as a JSON string; null when missing or not serializable |
 | `on` | `fn(handle, event, callback) -> *mut c_void` | Registers a listener; returns an opaque host-owned listener handle; removed automatically when the fiber unloads |
 | `emit` | `fn(handle, event, payload_json)` | Emits an event; `payload_json` must be a JSON array of arguments |
-| `effect_disposer` | `fn(handle, disposer_fn)` | Registers a disposer on the plugin's current fiber; runs in reverse registration order on unload |
+| `on_unload` | `fn(handle, unload_callback)` | Registers a cleanup callback on the plugin's current fiber; runs in reverse registration order on unload |
 
 Plugins call these entries through the SDK's `ContextBridge`:
 
@@ -112,7 +112,7 @@ unsafe extern "C" fn plugin_apply(handle: *mut PluginHandle, config: *const c_ch
     bridge.provide("greeting", "\"hello\"").unwrap();
     let _ = bridge.get("greeting");                    // Some("\"hello\"")
     bridge.on("demo/event", on_demo_event).unwrap();
-    bridge.effect_disposer(disposer);
+    bridge.on_unload(disposer);
     bridge.emit("demo/event", "[\"hi\"]");
     0
 }
@@ -169,7 +169,7 @@ exactly like `spawn`.
 Before calling into the plugin (apply, event listener, or disposer), the host
 pushes a **session** that binds the plugin `handle` to the current fiber's
 `Context`. Each vtable entry looks up the innermost session matching the
-passed `handle`, then executes `provide`/`get`/`on`/`emit`/`effect_disposer`
+passed `handle`, then executes `provide`/`get`/`on`/`emit`/`on_unload`
 on that `Context`.
 
 Key points:
@@ -184,7 +184,7 @@ Key points:
   null).
 - **Async limitation**: tasks spawned via `spawn` run on the host runtime
   but outside any session; plugins must not call
-  `provide`/`get`/`on`/`emit`/`effect_disposer` from spawned async code.
+  `provide`/`get`/`on`/`emit`/`on_unload` from spawned async code.
   Copy values out with `get` during apply/callbacks, or register listeners in
   advance.
 
@@ -262,7 +262,7 @@ the free SDK functions remain available for code that only holds a vtable.
 | `ctx.get(name)` | `bridge.get(name) -> Option<String>` | Only JSON data services come back |
 | `ctx.on(event, cb)` | `bridge.on(event, callback)` | Callback signature `fn(handle, args_json)` |
 | `ctx.emit(event, ...args)` | `bridge.emit(event, args_json)` | Arguments are a JSON array |
-| `Effect::Disposer(d)` | `bridge.effect_disposer(fn)` | Runs in reverse registration order on unload |
+| `Effect::Disposer(d)` | `bridge.on_unload(fn)` | Runs in reverse registration order on unload |
 | `ctx.logger()` | `bridge.log(message)` | String-only logging, no structured logger (low-level: vtable `log`) |
 | `tokio::task::spawn_local` | `bridge.spawn(future)` | The host runtime drives the task (low-level: `spawn(vtable, future)`) |
 | `tokio::time::sleep` | `bridge.sleep(duration)` | Host timer; dropping cancels (low-level: `sleep(vtable, duration)`) |

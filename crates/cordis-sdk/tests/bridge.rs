@@ -88,9 +88,9 @@ unsafe extern "C" fn noop_emit(
 ) {
 }
 
-unsafe extern "C" fn noop_effect_disposer(
+unsafe extern "C" fn noop_on_unload(
     _handle: *mut PluginHandle,
-    _disposer: cordis_sdk::PluginDisposer,
+    _callback: cordis_sdk::PluginUnloadCallback,
 ) {
 }
 
@@ -104,7 +104,7 @@ fn test_vtable() -> HostVtable {
         get: noop_get,
         on: noop_on,
         emit: noop_emit,
-        effect_disposer: noop_effect_disposer,
+        on_unload: noop_on_unload,
         data: std::ptr::null_mut(),
         host_version: PLUGIN_API_VERSION,
     }

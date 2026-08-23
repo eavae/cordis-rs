@@ -1,8 +1,8 @@
 //! Fixture plugin: the Context bridge across FFI.
 //!
 //! Exercises every vtable entry the host exposes for services, events and
-//! fiber-bound disposers: `provide`/`get`, `on`/`emit` and
-//! `effect_disposer` — written with the declarative `cordis_plugin!` macro.
+//! fiber-bound disposers: `provide`/`get`, `on`/`emit` and `on_unload` —
+//! written with the declarative `cordis_plugin!` macro.
 
 #![allow(missing_docs)]
 
@@ -42,8 +42,8 @@ fn apply(bridge: &ContextBridge, config: &Config) -> Result<(), String> {
     bridge.log(&format!("context provided greeting: {greeting}"));
     bridge.on("demo/event", on_demo_event)?;
     bridge.log("context listener registered: demo/event");
-    bridge.effect_disposer(disposer_first);
-    bridge.effect_disposer(disposer_second);
+    bridge.on_unload(disposer_first);
+    bridge.on_unload(disposer_second);
     Ok(())
 }
 

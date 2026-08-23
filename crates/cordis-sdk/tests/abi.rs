@@ -75,7 +75,7 @@ fn host_loads_fixture_and_round_trips() {
         get: noop_get,
         on: noop_on,
         emit: noop_emit,
-        effect_disposer: noop_effect_disposer,
+        on_unload: noop_on_unload,
         data: std::ptr::null_mut(),
         host_version: PLUGIN_API_VERSION,
     };
@@ -128,7 +128,7 @@ fn host_rejects_version_mismatch() {
         get: noop_get,
         on: noop_on,
         emit: noop_emit,
-        effect_disposer: noop_effect_disposer,
+        on_unload: noop_on_unload,
         data: std::ptr::null_mut(),
         host_version: PLUGIN_API_VERSION,
     };
@@ -168,7 +168,7 @@ fn macro_plugin_exports_abi_and_applies() {
         get: noop_get,
         on: noop_on,
         emit: noop_emit,
-        effect_disposer: noop_effect_disposer,
+        on_unload: noop_on_unload,
         data: std::ptr::null_mut(),
         host_version: PLUGIN_API_VERSION,
     };
@@ -225,8 +225,8 @@ unsafe extern "C" fn noop_emit(
 ) {
 }
 
-unsafe extern "C" fn noop_effect_disposer(
+unsafe extern "C" fn noop_on_unload(
     _handle: *mut PluginHandle,
-    _disposer: cordis_sdk::PluginDisposer,
+    _callback: cordis_sdk::PluginUnloadCallback,
 ) {
 }

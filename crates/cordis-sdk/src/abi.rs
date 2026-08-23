@@ -19,8 +19,8 @@ use tokio::sync::oneshot;
 
 /// The ABI version implemented by this SDK.
 ///
-/// v3 adds the Context bridge (`provide`/`get`/`on`/`emit`/
-/// `effect_disposer`) to the host vtable.
+/// v3 adds the Context bridge (`provide`/`get`/`on`/`emit`/`on_unload`) to
+/// the host vtable.
 /// v4 moves the async bridge to `async-ffi`: `spawn` hands the host an
 /// `FfiFuture<()>` instead of a hand-rolled boxed future with a shared
 /// refcounted waker cell.
@@ -68,8 +68,8 @@ pub type ApplyConfig = unsafe extern "C" fn(*mut PluginHandle, *const c_char) ->
 /// The plugin should copy anything it keeps.
 pub type PluginEventCallback = unsafe extern "C" fn(*mut PluginHandle, *const c_char);
 
-/// A plugin-side disposer invoked when the fiber unloads.
-pub type PluginDisposer = unsafe extern "C" fn(*mut PluginHandle);
+/// A plugin-side cleanup callback invoked when the plugin's fiber unloads.
+pub type PluginUnloadCallback = unsafe extern "C" fn(*mut PluginHandle);
 
 /// Provides a service: `name` and `payload` are NUL-terminated strings; the
 /// payload is a JSON value the host copies during the call. Returns 0 on
@@ -98,7 +98,9 @@ pub type HostEmit = unsafe extern "C" fn(*mut PluginHandle, *const c_char, *cons
 
 /// Registers a disposer on the plugin's current fiber; it runs when the
 /// fiber unloads, in reverse registration order.
-pub type HostEffectDisposer = unsafe extern "C" fn(*mut PluginHandle, PluginDisposer);
+/// Host vtable slot for `on_unload`: registers a plugin unload callback on
+/// the plugin's current fiber.
+pub type HostOnUnload = unsafe extern "C" fn(*mut PluginHandle, PluginUnloadCallback);
 
 /// Host callbacks the plugin can use.
 ///
@@ -129,7 +131,7 @@ pub struct HostVtable {
     /// Emits an event.
     pub emit: HostEmit,
     /// Registers a fiber-bound disposer.
-    pub effect_disposer: HostEffectDisposer,
+    pub on_unload: HostOnUnload,
     /// Host-side runtime handle passed back into `spawn`.
     pub data: *mut std::ffi::c_void,
     /// The host ABI version (validated by the plugin).
@@ -724,12 +726,17 @@ impl<'a> ContextBridge<'a> {
         unsafe { (self.vtable.emit)(self.handle, event.as_ptr(), payload.as_ptr()) };
     }
 
-    /// Registers a fiber-bound disposer (`Effect::Disposer` in the core).
+    /// Registers a cleanup callback that runs when the plugin is unloaded
+    /// (disposed, reloaded or restarted), in reverse registration order.
     ///
-    /// The disposer runs when the plugin's fiber unloads, in reverse
-    /// registration order, with a session pushed for `handle`.
-    pub fn effect_disposer(&self, disposer: PluginDisposer) {
+    /// This is the FFI counterpart of returning an
+    /// [`Effect::Disposer`](crate::Effect::Disposer) from the apply
+    /// callback: the fiber owns the callback, so it cannot be cancelled
+    /// manually. It runs while the plugin handle is still live, with a
+    /// session pushed, so the callback may still call host functions such
+    /// as [`Self::get`] or [`Self::emit`].
+    pub fn on_unload(&self, callback: PluginUnloadCallback) {
         // SAFETY: the vtable and handle are valid for the current host call.
-        unsafe { (self.vtable.effect_disposer)(self.handle, disposer) };
+        unsafe { (self.vtable.on_unload)(self.handle, callback) };
     }
 }

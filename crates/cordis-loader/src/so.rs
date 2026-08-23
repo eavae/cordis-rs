@@ -294,7 +294,7 @@ pub fn host_vtable(
         get: context_bridge::host_get,
         on: context_bridge::host_on,
         emit: context_bridge::host_emit,
-        effect_disposer: context_bridge::host_effect_disposer,
+        on_unload: context_bridge::host_on_unload,
         data: runtime as *const HostRuntime as *mut std::ffi::c_void,
         host_version: PLUGIN_API_VERSION,
     }
