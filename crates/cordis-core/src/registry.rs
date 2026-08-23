@@ -366,7 +366,7 @@ impl Runtime {
 /// `registry.runtimes → runtime.fibers → fiber.inject`. These locks may only
 /// be nested while collecting the affected-fiber snapshot (see `notify` and
 /// `notify_with_labels`); every per-fiber re-check runs afterwards with all
-/// registry locks released, because `check_impl`/`refresh` can run user code
+/// registry locks released, because `recheck_inject`/`rebuild_epoch` can run user code
 /// that re-enters the registry (e.g. `ctx.plugin()` or a nested
 /// `ctx.notify()`). The per-fiber lifecycle locks
 /// (`fiber.resolved → fiber.epoch → fiber.inertia`) form a separate group
@@ -498,14 +498,14 @@ impl RegistryService {
                     }
                     // Snapshot the declared inject names before re-checking:
                     // `inject` belongs to the registry snapshot lock group
-                    // and must not be held while `check_impl` touches
+                    // and must not be held while `recheck_inject` touches
                     // `resolved` or runs user-provided check closures.
                     let inject_names: Vec<String> =
                         fiber_for_effect.inject.lock().keys().cloned().collect();
                     for name in &inject_names {
-                        fiber_for_effect.check_impl(name);
+                        fiber_for_effect.recheck_inject(name);
                     }
-                    fiber_for_effect.refresh();
+                    fiber_for_effect.rebuild_epoch();
                     let fiber = fiber_for_effect;
                     Effect::Disposer(Box::new(move || {
                         let fiber = fiber;
@@ -594,8 +594,8 @@ impl RegistryService {
             affected
         };
         for fiber in &affected {
-            fiber.check_impl(name);
-            fiber.refresh();
+            fiber.recheck_inject(name);
+            fiber.rebuild_epoch();
         }
         // `internal/service`: filter-directed broadcast on provide/remove
         // (mirrors `ReflectService.notify`). The payload is the current value
@@ -656,8 +656,8 @@ impl RegistryService {
             affected
         };
         for fiber in &affected {
-            fiber.check_impl(name);
-            fiber.refresh();
+            fiber.recheck_inject(name);
+            fiber.rebuild_epoch();
         }
         affected
     }

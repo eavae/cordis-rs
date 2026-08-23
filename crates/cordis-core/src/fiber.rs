@@ -545,7 +545,7 @@ impl Fiber {
         Box::pin(async move {
             this.assert_active()?;
             this.set_epoch(Epoch::Inactive);
-            this.refresh();
+            this.rebuild_epoch();
             this.wait().await
         })
     }
@@ -673,7 +673,7 @@ impl Fiber {
     }
 
     /// Re-checks one injected service and updates the resolved map.
-    pub(crate) fn check_impl(self: &Arc<Self>, name: &str) {
+    pub(crate) fn recheck_inject(self: &Arc<Self>, name: &str) {
         match self.ctx.lookup_strict(name) {
             Some(entry) => {
                 let usable = match &entry.check {
@@ -700,7 +700,7 @@ impl Fiber {
 
     /// Rebuilds the inject epoch from the resolved map and starts any needed
     /// state transition.
-    pub(crate) fn refresh(self: &Arc<Self>) {
+    pub(crate) fn rebuild_epoch(self: &Arc<Self>) {
         // Snapshot the declared inject names before touching the per-fiber
         // lifecycle locks. `inject` belongs to the registry snapshot lock
         // group (`runtimes -> fibers -> inject`) and must never be held
