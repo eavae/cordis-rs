@@ -69,9 +69,8 @@ impl<T: Serialize> Serialize for Override<T> {
         S: serde::Serializer,
     {
         match self {
-            Self::Absent => serializer.serialize_none(),
+            Self::Absent | Self::Clear => serializer.serialize_none(),
             Self::Set(value) => value.serialize(serializer),
-            Self::Clear => serializer.serialize_none(),
         }
     }
 }

@@ -174,8 +174,7 @@ fn sha256(input: &[u8]) -> String {
     state
         .iter()
         .map(|word| format!("{word:08x}"))
-        .collect::<Vec<_>>()
-        .join("")
+        .collect::<String>()
 }
 
 /// Result type alias for the build module.

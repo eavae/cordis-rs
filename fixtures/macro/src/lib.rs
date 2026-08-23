@@ -26,12 +26,10 @@ fn validate(config: &Config) -> Result<(), String> {
 
 fn apply(bridge: &ContextBridge, config: &Config) -> Result<(), String> {
     APPLY_COUNT.fetch_add(1, Ordering::SeqCst);
-    bridge
-        .provide(
-            "greeting",
-            &serde_json::to_string(&config.greeting).expect("greeting serializes"),
-        )
-        .map_err(|error| error.to_string())
+    bridge.provide(
+        "greeting",
+        &serde_json::to_string(&config.greeting).expect("greeting serializes"),
+    )
 }
 
 cordis_plugin! {

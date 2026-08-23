@@ -732,7 +732,7 @@ impl EntryTree {
                 }),
             };
             let entry_for_target = entry.clone();
-            let subgroup_for_target = subgroup_of_entry.clone();
+            let subgroup_for_target = subgroup_of_entry;
             let target_change = StructuralChange {
                 chain: target_chain,
                 apply: Box::new(move |node| {
@@ -988,7 +988,7 @@ impl EntryTree {
             let by_ctx = old.by_ctx.clone();
             // Register the new subgroup node under the owning entry's key so
             // chain resolution and `subgroup_of` can reach it.
-            groups.insert(entry.key, subgroup.clone());
+            groups.insert(entry.key, subgroup);
             let new_root = rebuild_tree(&old.root, &[change], &mut groups);
             Arc::new(TreeState {
                 root: new_root,

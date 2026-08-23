@@ -145,10 +145,8 @@ impl LogValue {
     /// The string used by the `%o` formatter (JSON-ish inspection).
     pub fn inspect(&self) -> String {
         match self {
-            Self::Str(value) => value.clone(),
+            Self::Str(value) | Self::Object(value) | Self::Error(value) => value.clone(),
             Self::Num(value) => format!("{value}"),
-            Self::Object(value) => value.clone(),
-            Self::Error(value) => value.clone(),
             Self::Empty => String::new(),
         }
     }

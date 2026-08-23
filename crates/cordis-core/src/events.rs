@@ -208,7 +208,7 @@ impl fmt::Display for ParallelError {
                 errors.len(),
                 errors
                     .iter()
-                    .map(|error| error.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect::<Vec<_>>()
             ),
         }

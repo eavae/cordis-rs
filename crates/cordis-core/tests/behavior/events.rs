@@ -131,7 +131,7 @@ async fn events_ctx_parallel() {
     assert_eq!(errors.len(), 2);
     let messages = errors
         .iter()
-        .map(|error| error.to_string())
+        .map(std::string::ToString::to_string)
         .collect::<Vec<_>>();
     assert!(messages.contains(&"test".to_string()));
     assert!(messages.contains(&"async".to_string()));
@@ -318,7 +318,7 @@ async fn events_ctx_parallel_async_aggregates_errors() {
     assert_eq!(errors.len(), 2);
     let messages = errors
         .iter()
-        .map(|error| error.to_string())
+        .map(std::string::ToString::to_string)
         .collect::<Vec<_>>();
     assert!(messages.contains(&"async".to_string()));
     assert!(messages.contains(&"test".to_string()));

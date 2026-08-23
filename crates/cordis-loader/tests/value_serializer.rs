@@ -83,8 +83,11 @@ fn typed_service_serializer_crosses_host_get() {
 #[test]
 fn provide_str_with_json_and_set_preserves_serializer() {
     let root = Context::new();
-    let serializer: cordis_core::ValueSerializer =
-        Arc::new(|value: &dyn Any| value.downcast_ref::<i32>().map(|n| n.to_string()));
+    let serializer: cordis_core::ValueSerializer = Arc::new(|value: &dyn Any| {
+        value
+            .downcast_ref::<i32>()
+            .map(std::string::ToString::to_string)
+    });
     root.provide_named_with_json("count", Arc::new(42_i32), serializer)
         .expect("provide count");
 

@@ -5,6 +5,7 @@ use std::any::Any;
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fmt;
+use std::fmt::Write as _;
 use std::future::poll_fn;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -223,8 +224,8 @@ impl EffectHandle {
                 _ => Ok(()),
             };
             if result.is_err() {
-                let mut disposables = std::mem::take(&mut *this.disposables.lock());
-                for item in disposables.drain(..).rev() {
+                let disposables = std::mem::take(&mut *this.disposables.lock());
+                for item in disposables.into_iter().rev() {
                     let outcome = match item {
                         Disposable::Direct(disposer) => disposer().await,
                         Disposable::Effect(handle) => handle.dispose().await,
@@ -279,8 +280,8 @@ impl EffectHandle {
             Some(Err(message)) => Err(Box::new(std::io::Error::other(message.clone())) as BoxError),
             _ => Ok(()),
         };
-        let mut disposables = std::mem::take(&mut *self.disposables.lock());
-        for item in disposables.drain(..).rev() {
+        let disposables = std::mem::take(&mut *self.disposables.lock());
+        for item in disposables.into_iter().rev() {
             let outcome = match item {
                 Disposable::Direct(disposer) => disposer().await,
                 Disposable::Effect(handle) => handle.dispose().await,
@@ -719,7 +720,7 @@ impl Fiber {
                             .isolate_label(name)
                             .map(|label| label.to_string())
                             .unwrap_or_default();
-                        epoch_str.push_str(&format!(":{uid}@{label}"));
+                        let _ = write!(epoch_str, ":{uid}@{label}");
                     }
                     None => {
                         self.set_epoch(Epoch::Inactive);
@@ -1127,7 +1128,7 @@ impl Fiber {
     fn panic_error(payload: Box<dyn Any + Send>) -> BoxError {
         let message = payload
             .downcast_ref::<&str>()
-            .map(|message| message.to_string())
+            .map(std::string::ToString::to_string)
             .or_else(|| payload.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "plugin callback panicked".to_string());
         Box::new(FiberError::new(message))

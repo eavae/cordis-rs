@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use cordis_plugin_hmr::graph::{Artifact, DependencyGraph, analyze_changes};
 
 fn set(items: &[&str]) -> HashSet<String> {
-    items.iter().map(|s| s.to_string()).collect()
+    items.iter().map(std::string::ToString::to_string).collect()
 }
 
 /// A shared dependency makes all dependent plugins accepted; the dependency

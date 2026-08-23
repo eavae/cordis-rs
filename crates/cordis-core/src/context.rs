@@ -1086,8 +1086,10 @@ impl Context {
             ) as InvokeFn
         };
         let to_json = {
-            Arc::new(move |raw: &dyn Any| raw.downcast_ref::<S>().and_then(|s| s.to_json_value()))
-                as ValueSerializer
+            Arc::new(move |raw: &dyn Any| {
+                raw.downcast_ref::<S>()
+                    .and_then(super::service::Service::to_json_value)
+            }) as ValueSerializer
         };
         self.provide_named_with_options(
             S::NAME,

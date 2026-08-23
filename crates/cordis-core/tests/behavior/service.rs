@@ -617,8 +617,10 @@ async fn attached_serializer_travels_with_value() {
         let value = root.get_named("json-service").unwrap();
         assert_eq!(serializer(value.as_ref()).as_deref(), Some("{\"ok\":true}"));
 
-        let explicit: cordis_core::ValueSerializer =
-            Arc::new(|raw: &dyn std::any::Any| raw.downcast_ref::<i32>().map(|n| n.to_string()));
+        let explicit: cordis_core::ValueSerializer = Arc::new(|raw: &dyn std::any::Any| {
+            raw.downcast_ref::<i32>()
+                .map(std::string::ToString::to_string)
+        });
         root.provide_named_with_json("count", Arc::new(1_i32), explicit)
             .unwrap();
         assert_eq!(
@@ -648,8 +650,10 @@ async fn attached_serializer_travels_with_value() {
                 true
             }) as cordis_core::context::ServiceCheck
         };
-        let to_json: cordis_core::ValueSerializer =
-            Arc::new(|raw: &dyn std::any::Any| raw.downcast_ref::<bool>().map(|b| b.to_string()));
+        let to_json: cordis_core::ValueSerializer = Arc::new(|raw: &dyn std::any::Any| {
+            raw.downcast_ref::<bool>()
+                .map(std::string::ToString::to_string)
+        });
         root.provide_named_with_options(
             "checked-json",
             Arc::new(true),
