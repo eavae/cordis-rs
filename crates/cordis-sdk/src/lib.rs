@@ -26,6 +26,13 @@
 //!     let spec = plugin_sync::<GreetConfig, _>("greeter", Inject::none(), |_ctx, config| {
 //!         println!("hello {}", config.greeting);
 //!         Ok(PluginOutput::infallible(|| println!("goodbye")))
+//!     })
+//!     .with_validator(|config: &GreetConfig| {
+//!         if config.greeting.is_empty() {
+//!             Err("greeting must not be empty")
+//!         } else {
+//!             Ok(())
+//!         }
 //!     });
 //!     let fiber = spec.register(&root, Some(Arc::new(GreetConfig {
 //!         greeting: "world".to_string(),
@@ -34,7 +41,9 @@
 //! });
 //! ```
 //!
-//! The config is type-checked up front: a wrong-typed update fails
+//! The config is type-checked up front, and [`PluginSpec::with_validator`]
+//! attaches domain rules (same signature as the `validate:` arm of
+//! [`cordis_plugin!`]): a wrong-typed or domain-invalid update fails
 //! validation without tearing down the running instance. Async apply and
 //! service-providing plugins are built with [`plugin_async`],
 //! [`service_sync`] and [`service_async`]; dependencies are declared with

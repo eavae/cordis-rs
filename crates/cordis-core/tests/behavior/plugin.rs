@@ -634,6 +634,121 @@ async fn plugin_sync_wrong_config_type_keeps_running_instance() {
     .await;
 }
 
+/// A domain validator attached via [`PluginSpec::with_validator`] rejects
+/// invalid config at registration: the fiber fails and apply never runs.
+#[tokio::test(flavor = "current_thread")]
+async fn plugin_spec_domain_validator_rejects_registration() {
+    async {
+        let root = Context::new();
+        let applies = Arc::new(AtomicU32::new(0));
+        let spec = plugin_sync::<Options, _>("domain", Inject::none(), {
+            let applies = applies.clone();
+            move |_ctx: &Context, _config: &Arc<Options>| {
+                applies.store(applies.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
+                Ok(PluginOutput::none())
+            }
+        })
+        .with_validator(|config: &Options| {
+            if config.foo == "bad" {
+                Err("foo must not be \"bad\"")
+            } else {
+                Ok(())
+            }
+        });
+
+        let fiber = spec.register(&root, Some(Arc::new(Options { foo: "bad" })));
+        let error = fiber.wait().await.unwrap_err();
+        assert!(
+            error.to_string().contains("foo must not be \"bad\""),
+            "{error}"
+        );
+        assert_eq!(fiber.state(), FiberState::Failed);
+        assert_eq!(
+            applies.load(Ordering::SeqCst),
+            0,
+            "apply must not run for invalid config"
+        );
+    }
+    .await;
+}
+
+/// A domain validator attached via [`PluginSpec::with_validator`] rejects
+/// invalid config on update before the running instance is restarted.
+#[tokio::test(flavor = "current_thread")]
+async fn plugin_spec_domain_validator_rejects_update() {
+    async {
+        let root = Context::new();
+        let applies = Arc::new(AtomicU32::new(0));
+        let spec = plugin_sync::<Options, _>("domain", Inject::none(), {
+            let applies = applies.clone();
+            move |_ctx: &Context, _config: &Arc<Options>| {
+                applies.store(applies.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
+                Ok(PluginOutput::none())
+            }
+        })
+        .with_validator(|config: &Options| {
+            if config.foo == "bad" {
+                Err("foo must not be \"bad\"")
+            } else {
+                Ok(())
+            }
+        });
+
+        let fiber = spec.register(&root, Some(Arc::new(Options { foo: "ok" })));
+        fiber.wait().await.unwrap();
+        assert_eq!(fiber.state(), FiberState::Active);
+        assert_eq!(applies.load(Ordering::SeqCst), 1);
+
+        let error = fiber
+            .update(Some(Arc::new(Options { foo: "bad" })))
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("foo must not be \"bad\""),
+            "{error}"
+        );
+        assert_eq!(fiber.state(), FiberState::Active);
+        assert_eq!(
+            applies.load(Ordering::SeqCst),
+            1,
+            "the running instance is untouched"
+        );
+    }
+    .await;
+}
+
+/// Attaching a domain validator keeps the spec's type check: a wrong-typed
+/// update still fails before the running instance is touched.
+#[tokio::test(flavor = "current_thread")]
+async fn plugin_spec_domain_validator_keeps_type_check() {
+    async {
+        let root = Context::new();
+        let applies = Arc::new(AtomicU32::new(0));
+        let spec = plugin_sync::<Options, _>("domain", Inject::none(), {
+            let applies = applies.clone();
+            move |_ctx: &Context, _config: &Arc<Options>| {
+                applies.store(applies.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
+                Ok(PluginOutput::none())
+            }
+        })
+        .with_validator(|_config: &Options| -> Result<(), &'static str> { Ok(()) });
+
+        let fiber = spec.register(&root, Some(Arc::new(Options { foo: "ok" })));
+        fiber.wait().await.unwrap();
+        assert_eq!(applies.load(Ordering::SeqCst), 1);
+
+        let error = fiber.update(Some(Arc::new(7_u32))).await.unwrap_err();
+        assert!(error.to_string().contains("invalid config"), "{error}");
+        assert_eq!(fiber.state(), FiberState::Active);
+        assert_eq!(
+            applies.load(Ordering::SeqCst),
+            1,
+            "the running instance is untouched"
+        );
+    }
+    .await;
+}
+
 /// The `plugin_async` adapter: the fiber stays Loading until the apply future
 /// resolves, and the returned disposer runs on unload.
 #[tokio::test(flavor = "current_thread")]

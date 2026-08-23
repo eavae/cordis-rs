@@ -7,6 +7,7 @@
 use parking_lot::Mutex;
 use std::any::Any;
 use std::collections::HashMap;
+use std::fmt;
 use std::future::Future;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -145,7 +146,8 @@ impl Inject {
 ///
 /// Register it with [`PluginSpec::register`], which routes the config through
 /// the validator so a wrong-typed update fails validation instead of tearing
-/// down the running instance.
+/// down the running instance. Domain rules beyond the type check can be
+/// attached with [`PluginSpec::with_validator`].
 #[derive(Clone)]
 pub struct PluginSpec {
     plugin: Plugin,
@@ -175,6 +177,40 @@ impl PluginSpec {
     /// The wrapped config validator.
     pub fn validator(&self) -> Option<&ConfigValidator> {
         self.validator.as_ref()
+    }
+
+    /// Attaches a domain config validator to this spec.
+    ///
+    /// The returned spec runs the existing validator first (the type check
+    /// attached by [`plugin_sync`] / [`plugin_async`]), then `validator`
+    /// against the strongly typed config, so a domain error is rejected
+    /// before a fiber is created or restarted — including on later config
+    /// updates. Multiple calls compose: every attached validator runs in
+    /// order.
+    pub fn with_validator<C, E, V>(self, validator: V) -> Self
+    where
+        C: Any + Send + Sync + 'static,
+        E: fmt::Display + Send + Sync + 'static,
+        V: Fn(&C) -> Result<(), E> + Send + Sync + 'static,
+    {
+        let base = self.validator.clone();
+        let composed: ConfigValidator = Arc::new(move |config| {
+            if let Some(base) = base.as_ref() {
+                base(config)?;
+            }
+            let typed = config.downcast_ref::<C>().ok_or_else(|| {
+                ValidationError::new(format!(
+                    "expected config of type {}",
+                    std::any::type_name::<C>()
+                ))
+            })?;
+            validator(typed).map_err(|error| ValidationError::new(error.to_string()))?;
+            Ok(())
+        });
+        Self {
+            plugin: self.plugin,
+            validator: Some(composed),
+        }
     }
 }
 
