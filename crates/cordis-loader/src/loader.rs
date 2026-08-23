@@ -6,8 +6,8 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use cordis_core::{
-    ApplyFn, Context, Effect, EventOptions, Fiber, Plugin, Service, event_callback,
-    event_listener_async,
+    ApplyFn, ConfigValidator, Context, Effect, EventOptions, Fiber, Plugin, PluginSpec, Service,
+    ValidationError, event_callback, event_listener_async,
 };
 
 use crate::context_bridge::PluginHandlePtr;
@@ -69,7 +69,10 @@ impl Loader {
         let group_plugin = group_plugin(&loader);
         loader.tree.builtins.rcu(|builtins| {
             let mut next = (**builtins).clone();
-            next.insert("@cordisjs/plugin-group".to_string(), group_plugin.clone());
+            next.insert(
+                "@cordisjs/plugin-group".to_string(),
+                PluginSpec::new(group_plugin.clone(), None),
+            );
             Arc::new(next)
         });
 
@@ -484,7 +487,7 @@ impl Loader {
         };
         self.tree.plugins.rcu(|plugins| {
             let mut next = (**plugins).clone();
-            next.insert(name.to_string(), plugin.clone());
+            next.insert(name.to_string(), PluginSpec::new(plugin.clone(), None));
             Arc::new(next)
         });
         name.to_string()
@@ -492,19 +495,37 @@ impl Loader {
 
     /// Registers a loaded `.so` plugin into the tree under its metadata
     /// name. The plugin's config validator and apply entry are bridged into
-    /// the core [`Plugin`].
+    /// a core [`PluginSpec`]: `plugin_validate_config` runs as the spec's
+    /// validator, so a rejected config never creates or restarts a fiber.
     pub fn register_so_plugin(&self, plugin: &SoPlugin) -> Result<String, String> {
         let metadata = plugin
             .metadata()
             .ok_or_else(|| "plugin does not export plugin_meta".to_string())??;
-        let validate = plugin.validator();
         let apply_entry = plugin.apply_fn();
         let handle = plugin
             .handle_ptr()
             .ok_or_else(|| "plugin instance is not created".to_string())?;
         let handle = PluginHandlePtr(handle);
         let name = metadata.name.clone();
-        let name_for_error = name.clone();
+        let validator = plugin.validator().map(|validate| {
+            let name_for_error = name.clone();
+            let validator: ConfigValidator = Arc::new(move |config| {
+                let config = config
+                    .downcast_ref::<serde_yaml_ng::Value>()
+                    .cloned()
+                    .unwrap_or(serde_yaml_ng::Value::Null);
+                let json = serde_json::to_string(&config).unwrap_or_else(|_| "null".to_string());
+                let json = std::ffi::CString::new(json).expect("config has no NUL");
+                if unsafe { validate(json.as_ptr()) } != 0 {
+                    return Err(ValidationError::new(format!(
+                        "config rejected by plugin {name_for_error}"
+                    )));
+                }
+                Ok(())
+            });
+            validator
+        });
+        let name_for_apply = name.clone();
         let apply: ApplyFn = Arc::new(move |ctx: &Context, config: &Arc<dyn Any + Send + Sync>| {
             let handle = handle.get();
             let config = config
@@ -513,15 +534,10 @@ impl Loader {
                 .unwrap_or(serde_yaml_ng::Value::Null);
             let json = serde_json::to_string(&config).unwrap_or_else(|_| "null".to_string());
             let json = std::ffi::CString::new(json).expect("config has no NUL");
-            if let Some(validate) = validate
-                && unsafe { validate(json.as_ptr()) } != 0
-            {
-                return Effect::Error(format!("config rejected by plugin {name_for_error}").into());
-            }
             if let Some(apply_entry) = apply_entry {
                 if !crate::context_bridge::is_handle_live(handle) {
                     return Effect::Error(
-                        format!("plugin {name_for_error} instance is disposed").into(),
+                        format!("plugin {name_for_apply} instance is disposed").into(),
                     );
                 }
                 // SAFETY: the handle came from plugin_create and stays valid
@@ -535,19 +551,22 @@ impl Loader {
             }
             Effect::None
         });
-        let plugin = Plugin {
-            is_group: false,
-            name: Some(name.clone()),
-            inject: metadata
-                .inject
-                .iter()
-                .map(|name| (name.clone(), None))
-                .collect(),
-            apply,
-        };
+        let spec = PluginSpec::new(
+            Plugin {
+                is_group: false,
+                name: Some(name.clone()),
+                inject: metadata
+                    .inject
+                    .iter()
+                    .map(|name| (name.clone(), None))
+                    .collect(),
+                apply,
+            },
+            validator,
+        );
         self.tree.plugins.rcu(|plugins| {
             let mut next = (**plugins).clone();
-            next.insert(name.clone(), plugin.clone());
+            next.insert(name.clone(), spec.clone());
             Arc::new(next)
         });
         Ok(name)

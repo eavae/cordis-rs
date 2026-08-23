@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use cordis_core::{Context, Effect, Plugin};
+use cordis_core::{Context, Effect, Plugin, PluginSpec};
 use cordis_loader::{EntryOptions, Loader};
 
 fn opts(name: &str) -> EntryOptions {
@@ -21,16 +21,19 @@ fn opts(name: &str) -> EntryOptions {
     }
 }
 
-fn plugin(applied: Arc<AtomicU32>) -> Plugin {
-    Plugin {
-        is_group: false,
-        name: None,
-        inject: Vec::new(),
-        apply: Arc::new(move |_ctx: &Context, _config| {
-            applied.store(applied.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
-            Effect::None
-        }),
-    }
+fn plugin(applied: Arc<AtomicU32>) -> PluginSpec {
+    PluginSpec::new(
+        Plugin {
+            is_group: false,
+            name: None,
+            inject: Vec::new(),
+            apply: Arc::new(move |_ctx: &Context, _config| {
+                applied.store(applied.load(Ordering::SeqCst) + 1, Ordering::SeqCst);
+                Effect::None
+            }),
+        },
+        None,
+    )
 }
 
 /// Replacing the plugin under an entry's name and calling `reload()`
@@ -95,14 +98,17 @@ async fn reload_rolls_back_on_failure() {
             let mut next = (**plugins).clone();
             next.insert(
                 "p".to_string(),
-                Plugin {
-                    is_group: false,
-                    name: None,
-                    inject: Vec::new(),
-                    apply: Arc::new(|_ctx: &Context, _config| {
-                        Effect::Error("boom".to_string().into())
-                    }),
-                },
+                PluginSpec::new(
+                    Plugin {
+                        is_group: false,
+                        name: None,
+                        inject: Vec::new(),
+                        apply: Arc::new(|_ctx: &Context, _config| {
+                            Effect::Error("boom".to_string().into())
+                        }),
+                    },
+                    None,
+                ),
             );
             Arc::new(next)
         });

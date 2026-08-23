@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use cordis_core::{Context, FiberState};
-use cordis_loader::{EntryOptions, Loader, SoPlugin};
+use cordis_loader::{EntryOptions, Loader, PartialEntryOptions, SoPlugin};
 
 fn fixture_path() -> PathBuf {
     // `cargo test` does not emit fixture cdylibs; build them on demand.
@@ -75,6 +75,51 @@ async fn macro_plugin_validates_config_and_provides() {
             .cloned()
             .expect("greeting is a serde value");
         assert_eq!(greeting.as_str(), Some("hi"));
+    }
+    .await;
+}
+
+/// A rejected config on update leaves the running instance untouched: the
+/// ABI validator is attached to the fiber, so `update` fails before the
+/// plugin is restarted (mirrors the in-process `with_validator` behavior).
+#[tokio::test(flavor = "current_thread")]
+async fn macro_plugin_rejected_update_keeps_running_instance() {
+    async {
+        let root = Context::new();
+        let loader = Loader::new(&root);
+        // SAFETY: the fixture is built by the workspace and used on one thread.
+        let mut plugin = unsafe { SoPlugin::load(&fixture_path()) }.unwrap();
+        let handle = unsafe { plugin.create(log_message) };
+        assert!(!handle.is_null());
+        loader.register_so_plugin(&plugin).expect("register");
+
+        let tree = loader.tree_handle();
+        let entry = tree.create(opts("hi"), None, 0).await;
+        tree.await_tree().await;
+        let fiber = entry.fiber.lock().clone().expect("fiber created");
+        assert_eq!(fiber.state(), FiberState::Active);
+
+        tree.update_entry(&entry.id(), PartialEntryOptions::from_options(&opts("")))
+            .expect("update_entry");
+        tree.await_tree().await;
+
+        assert_eq!(
+            fiber.state(),
+            FiberState::Active,
+            "a rejected update must not restart the instance"
+        );
+        let greeting = entry
+            .ctx
+            .get_str("greeting")
+            .expect("plugin must provide greeting")
+            .downcast_ref::<serde_yaml_ng::Value>()
+            .cloned()
+            .expect("greeting is a serde value");
+        assert_eq!(
+            greeting.as_str(),
+            Some("hi"),
+            "the running instance keeps its last good config"
+        );
     }
     .await;
 }

@@ -7,7 +7,7 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cordis_core::{Context, Effect, LoggerLevel, SimpleExporter};
+use cordis_core::{Context, Effect, LoggerLevel, PluginSpec, SimpleExporter};
 use cordis_loader::{EntryOptions, IsolateValue, Loader};
 use cordis_plugin_include::{IncludeConfig, Override, PatchOptions, include_plugin};
 use serde_yaml_ng::Value;
@@ -36,7 +36,10 @@ fn include_opts(config: IncludeConfig) -> EntryOptions {
 fn setup_loader(loader: &Loader) {
     loader.tree.builtins.rcu(|builtins| {
         let mut next = (**builtins).clone();
-        next.insert("@cordisjs/plugin-include".to_string(), include_plugin());
+        next.insert(
+            "@cordisjs/plugin-include".to_string(),
+            PluginSpec::new(include_plugin(), None),
+        );
         Arc::new(next)
     });
     loader.mock(

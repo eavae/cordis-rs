@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::sync::Arc;
 
-use cordis_core::{Context, Effect};
+use cordis_core::{Context, Effect, PluginSpec};
 use cordis_loader::{EntryOptions, Loader};
 use cordis_plugin_include::{IncludeConfig, Override, PatchOptions, include_plugin};
 
@@ -33,7 +33,10 @@ fn include_opts(config: IncludeConfig) -> EntryOptions {
 fn setup_loader(loader: &Loader) {
     loader.tree.builtins.rcu(|builtins| {
         let mut next = (**builtins).clone();
-        next.insert("@cordisjs/plugin-include".to_string(), include_plugin());
+        next.insert(
+            "@cordisjs/plugin-include".to_string(),
+            PluginSpec::new(include_plugin(), None),
+        );
         Arc::new(next)
     });
     loader.mock(

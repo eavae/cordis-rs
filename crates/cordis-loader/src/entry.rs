@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use arc_swap::ArcSwap;
 
-use cordis_core::{Context, Fiber, Plugin};
+use cordis_core::{Context, Fiber, Plugin, PluginSpec};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
@@ -254,10 +254,11 @@ pub struct EntryTree {
     /// Whether apply/reload logs are emitted.
     pub enable_logs: bool,
     /// Name → plugin table (builtins/mocks; `.so` loading is handled by the
-    /// loader).
-    pub plugins: Arc<ArcSwap<HashMap<String, Plugin>>>,
+    /// loader). Each entry carries its config validator so registration and
+    /// updates reject invalid config before the running instance is touched.
+    pub plugins: Arc<ArcSwap<HashMap<String, PluginSpec>>>,
     /// `cordis:` builtin plugins.
-    pub builtins: Arc<ArcSwap<HashMap<String, Plugin>>>,
+    pub builtins: Arc<ArcSwap<HashMap<String, PluginSpec>>>,
     /// Called after every structural change (config write-back).
     pub write_callback: ArcSwap<Option<WriteCallback>>,
     /// The entire structural state. Readers load an immutable snapshot;
@@ -295,7 +296,7 @@ impl EntryTree {
     /// names resolve through user-registered plugins first, with builtin
     /// aliases as a fallback (mirrors the TS loader, where `cordis:` hits
     /// builtins and package names are user-resolvable).
-    pub fn import(&self, name: &str) -> Result<Plugin, String> {
+    pub fn import(&self, name: &str) -> Result<PluginSpec, String> {
         if let Some(builtin) = name.strip_prefix("cordis:") {
             return self
                 .builtins
@@ -315,9 +316,10 @@ impl EntryTree {
 
     /// Registers a plugin under a name (mock/builtin table).
     pub fn register_plugin(&self, name: &str, plugin: Plugin) {
+        let spec = PluginSpec::new(plugin, None);
         self.plugins.rcu(|table| {
             let mut next = (**table).clone();
-            next.insert(name.to_string(), plugin.clone());
+            next.insert(name.to_string(), spec.clone());
             Arc::new(next)
         });
     }
@@ -760,8 +762,8 @@ impl EntryTree {
             // declared injects (entry options may leave them to the plugin),
             // plus the service it provides under its own name.
             let mut names: Vec<String> = entry.options.lock().inject.clone().unwrap_or_default();
-            if let Ok(plugin) = self.import(&entry.options.lock().name) {
-                for (name, _) in &plugin.inject {
+            if let Ok(spec) = self.import(&entry.options.lock().name) {
+                for (name, _) in &spec.plugin().inject {
                     if !names.contains(name) {
                         names.push(name.clone());
                     }
@@ -1526,7 +1528,7 @@ impl Entry {
         let name = self.options.lock().name.clone();
 
         match self.tree.import(&name) {
-            Ok(plugin) => match self.resolve_config_value(&plugin) {
+            Ok(plugin) => match self.resolve_config_value(plugin.plugin()) {
                 Ok(config) => config,
                 Err(error) => {
                     // Re-evaluation failed mid-lifecycle: keep the previous
@@ -1636,14 +1638,14 @@ impl Entry {
         // The plugin is always resolved by `options.name` (mirrors the TS
         // `entry._init`, which imports `this.options.name`). `group: true`
         // only carries the lifecycle semantics of being a group container.
-        let plugin = match self.tree.import(&self.options.lock().name) {
-            Ok(plugin) => plugin,
+        let spec = match self.tree.import(&self.options.lock().name) {
+            Ok(spec) => spec,
             Err(error) => {
                 self.ctx.logger().error(error);
                 return None;
             }
         };
-        let config = match self.resolve_config_value(&plugin) {
+        let config = match self.resolve_config_value(spec.plugin()) {
             Ok(config) => config,
             Err(error) => {
                 self.ctx.logger().error(error);
@@ -1656,7 +1658,7 @@ impl Entry {
         // re-enters this entry's context (self-deadlock if the guard is
         // held).
         let ctx = self.ctx.clone();
-        let fiber = ctx.registry_plugin(&plugin, config);
+        let fiber = ctx.plugin_with_validator(spec.plugin(), config, spec.validator().cloned());
         *self.fiber.lock() = Some(fiber.clone());
         if let Some(loader) = ctx.get::<crate::Loader>() {
             loader.show_log("apply", self);

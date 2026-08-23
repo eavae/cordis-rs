@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use cordis_core::Context;
+use cordis_core::{Context, PluginSpec};
 use cordis_loader::{Loader, SoPlugin, parse_config};
 
 /// CLI options (a subset of the TS `bin.js` surface).
@@ -224,11 +224,11 @@ pub async fn run(options: &CliOptions) -> anyhow::Result<()> {
         let mut next = (**builtins).clone();
         next.insert(
             "@cordisjs/plugin-include".to_string(),
-            cordis_plugin_include::include_plugin(),
+            PluginSpec::new(cordis_plugin_include::include_plugin(), None),
         );
         next.insert(
             "@cordisjs/plugin-hmr".to_string(),
-            cordis_plugin_hmr::hmr_plugin(),
+            PluginSpec::new(cordis_plugin_hmr::hmr_plugin(), None),
         );
         Arc::new(next)
     });

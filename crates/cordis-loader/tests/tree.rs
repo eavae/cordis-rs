@@ -155,12 +155,15 @@ async fn builtins_import() {
             let mut next = (**builtins).clone();
             next.insert(
                 "demo".to_string(),
-                cordis_core::Plugin {
-                    is_group: false,
-                    name: None,
-                    inject: Vec::new(),
-                    apply: Arc::new(|_ctx, _config| Effect::None),
-                },
+                cordis_core::PluginSpec::new(
+                    cordis_core::Plugin {
+                        is_group: false,
+                        name: None,
+                        inject: Vec::new(),
+                        apply: Arc::new(|_ctx, _config| Effect::None),
+                    },
+                    None,
+                ),
             );
             Arc::new(next)
         });
