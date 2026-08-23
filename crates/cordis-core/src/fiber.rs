@@ -501,7 +501,7 @@ impl Fiber {
     }
 
     /// Returns the ordered effect metadata tree (mirrors `fiber.getEffects()`).
-    pub fn get_effects(&self) -> Vec<EffectMeta> {
+    pub fn effects(&self) -> Vec<EffectMeta> {
         self.disposables
             .lock()
             .iter()

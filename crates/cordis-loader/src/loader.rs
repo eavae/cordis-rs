@@ -16,7 +16,7 @@ use crate::entry::{
     group_owner_key, live_group_chain, rebuild_group, rebuild_tree,
 };
 use crate::evaluator::{ConfigEvaluator, EvalEnv};
-use crate::so::{NativePluginLoader, PluginArtifact, PluginLoader, SoPlugin};
+use crate::so::{NativePluginLoader, PluginArtifact, PluginLoader};
 
 /// The plugin loader service (mirrors `Loader` in loader/index.ts).
 pub struct Loader {
@@ -512,12 +512,6 @@ impl Loader {
             Arc::new(next)
         });
         name.to_string()
-    }
-
-    /// Registers a loaded `.so` plugin into the tree under its metadata
-    /// name (convenience wrapper over [`Loader::register_plugin_artifact`]).
-    pub fn register_so_plugin(&self, plugin: &SoPlugin) -> Result<String, String> {
-        self.register_plugin_artifact(plugin)
     }
 
     /// Registers a loaded plugin artifact into the tree under its metadata

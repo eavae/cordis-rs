@@ -116,7 +116,7 @@ async fn effects_dispose_by_plugin() {
         );
         fiber.wait().await.unwrap();
         assert_eq!(
-            fiber.get_effects(),
+            fiber.effects(),
             vec![EffectMeta {
                 label: "test".to_string(),
                 children: Vec::new(),
@@ -154,7 +154,7 @@ async fn effects_dispose_manually() {
             .unwrap()
         };
         assert_eq!(
-            root.fiber().get_effects(),
+            root.fiber().effects(),
             vec![EffectMeta {
                 label: "anonymous".to_string(),
                 children: Vec::new(),
@@ -237,7 +237,7 @@ async fn effects_yield_dispose() {
         // Root-level metadata only includes the outer anonymous effect
         // and the standalone listener; nested effects are owned by their
         // parent.
-        let root_effects = root.fiber().get_effects();
+        let root_effects = root.fiber().effects();
         assert_eq!(root_effects.len(), 2);
         assert_eq!(root_effects[0].label, "anonymous");
         assert_eq!(root_effects[0].children.len(), 2);

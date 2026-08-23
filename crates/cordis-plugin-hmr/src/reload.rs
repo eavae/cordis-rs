@@ -51,14 +51,14 @@ pub async fn execute_reloads(
             .collect();
         if entries.is_empty() {
             // Not mounted: register the new artifact so future reads use it.
-            let _ = loader.register_so_plugin(&next);
+            let _ = loader.register_plugin_artifact(&next);
             report.reloaded.push(name);
             continue;
         }
 
         // 1. Register the new artifact (the loader now imports the new
         //    apply); keep the old artifact alive for rollback.
-        if let Err(error) = loader.register_so_plugin(&next) {
+        if let Err(error) = loader.register_plugin_artifact(&next) {
             ctx.logger()
                 .warn(format!("hmr: reload {name} failed to register: {error}"));
             report.rolled_back.push(name);
@@ -78,7 +78,7 @@ pub async fn execute_reloads(
         if failed {
             // 3. Roll back: restore the previous artifact and re-apply.
             if let Some(previous) = previous {
-                let _ = loader.register_so_plugin(&previous);
+                let _ = loader.register_plugin_artifact(&previous);
             }
             for entry in &entries {
                 let _ = entry.reload().await;

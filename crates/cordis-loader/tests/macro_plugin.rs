@@ -43,7 +43,7 @@ async fn macro_plugin_validates_config_and_provides() {
         let mut plugin = unsafe { SoPlugin::load(&fixture_path()) }.unwrap();
         let handle = unsafe { plugin.create(log_message) };
         assert!(!handle.is_null());
-        loader.register_so_plugin(&plugin).expect("register");
+        loader.register_plugin_artifact(&plugin).expect("register");
 
         let tree = loader.tree_handle();
         let bad = tree.create(opts(""), None, 0).await;
@@ -84,7 +84,7 @@ async fn macro_plugin_rejected_update_keeps_running_instance() {
         let mut plugin = unsafe { SoPlugin::load(&fixture_path()) }.unwrap();
         let handle = unsafe { plugin.create(log_message) };
         assert!(!handle.is_null());
-        loader.register_so_plugin(&plugin).expect("register");
+        loader.register_plugin_artifact(&plugin).expect("register");
 
         let tree = loader.tree_handle();
         let entry = tree.create(opts("hi"), None, 0).await;

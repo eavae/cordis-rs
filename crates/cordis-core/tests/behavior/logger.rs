@@ -317,7 +317,7 @@ async fn intercept_overrides_explicit_name() {
 async fn formats_specifiers() {
     let (ctx, captured) = setup();
     let logger = ctx.logger();
-    logger.log_args(
+    logger.log_fmt(
         LoggerType::Info,
         "%s %d %i %f %o %O %c %C %%, %z",
         vec![
@@ -354,7 +354,7 @@ fn message_exporter() -> SimpleExporter {
 async fn formats_error_first_argument_as_stack() {
     let (ctx, captured) = setup();
     let logger = ctx.logger();
-    logger.log_args(
+    logger.log_fmt(
         LoggerType::Info,
         "oops",
         vec![LogValue::Error("Error: boom\n    at test".to_string())],
@@ -368,7 +368,7 @@ async fn formats_error_first_argument_as_stack() {
 async fn formats_non_string_first_argument_as_object() {
     let (ctx, captured) = setup();
     let logger = ctx.logger();
-    logger.log_args(LoggerType::Info, "", vec![LogValue::Num(1.0)]);
+    logger.log_fmt(LoggerType::Info, "", vec![LogValue::Num(1.0)]);
     let message = captured.lock().last().unwrap().clone();
     let rendered = format_message(&message, &message_exporter(), &HashMap::new());
     assert!(rendered.contains("1"), "{rendered}");

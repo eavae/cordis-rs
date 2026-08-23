@@ -99,7 +99,7 @@ async fn provide_get_event_and_disposers() {
         let mut plugin = unsafe { SoPlugin::load(&fixture_path()) }.unwrap();
         let handle = unsafe { plugin.create(log_message) };
         assert!(!handle.is_null());
-        loader.register_so_plugin(&plugin).expect("register");
+        loader.register_plugin_artifact(&plugin).expect("register");
 
         LOGGED.lock().clear();
         let tree = loader.tree_handle();
@@ -188,7 +188,7 @@ async fn isolate_scopes_provide_get() {
         let mut plugin = unsafe { SoPlugin::load(&fixture_path()) }.unwrap();
         let handle = unsafe { plugin.create(log_message) };
         assert!(!handle.is_null());
-        loader.register_so_plugin(&plugin).expect("register");
+        loader.register_plugin_artifact(&plugin).expect("register");
 
         let tree = loader.tree_handle();
         let mut isolated = opts("A");
@@ -319,7 +319,7 @@ async fn disposed_plugin_event_callback_is_skipped() {
         let mut plugin = unsafe { SoPlugin::load(&fixture_path()) }.unwrap();
         let handle = unsafe { plugin.create(log_message) };
         assert!(!handle.is_null());
-        loader.register_so_plugin(&plugin).expect("register");
+        loader.register_plugin_artifact(&plugin).expect("register");
 
         LOGGED.lock().clear();
         let tree = loader.tree_handle();

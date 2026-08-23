@@ -562,7 +562,7 @@ impl Logger {
     }
 
     /// Logs with a format string and arguments.
-    pub fn log_args(&self, r#type: LoggerType, format: &str, args: Vec<LogValue>) {
+    pub fn log_fmt(&self, r#type: LoggerType, format: &str, args: Vec<LogValue>) {
         let mut all = vec![LogValue::Str(format.to_string())];
         all.extend(args);
         self.log(r#type, all);

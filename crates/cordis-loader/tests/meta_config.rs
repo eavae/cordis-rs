@@ -62,7 +62,7 @@ async fn meta_config_apply_and_validation() {
         // configs apply through the FFI apply entry.
         let root = Context::new();
         let loader = Loader::new(&root);
-        let name = loader.register_so_plugin(&plugin).expect("register");
+        let name = loader.register_plugin_artifact(&plugin).expect("register");
         assert_eq!(name, "cordis-meta");
 
         LOGGED.lock().clear();
@@ -184,7 +184,7 @@ async fn same_plugin_two_entries_independent() {
         let mut plugin = unsafe { SoPlugin::load(&fixture_path()) }.unwrap();
         let handle = unsafe { plugin.create(log_message) };
         assert!(!handle.is_null());
-        loader.register_so_plugin(&plugin).expect("register");
+        loader.register_plugin_artifact(&plugin).expect("register");
 
         LOGGED.lock().clear();
         let tree = loader.tree_handle();

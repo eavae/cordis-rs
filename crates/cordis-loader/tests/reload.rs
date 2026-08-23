@@ -52,7 +52,7 @@ async fn reload_gives_clean_instance() {
         assert!(!handle.is_null());
         let root = Context::new();
         let loader = Loader::new(&root);
-        loader.register_so_plugin(&first).expect("register");
+        loader.register_plugin_artifact(&first).expect("register");
         let tree = loader.tree_handle();
         tree.create(
             opts(
@@ -80,7 +80,7 @@ async fn reload_gives_clean_instance() {
 
         let root2 = Context::new();
         let loader2 = Loader::new(&root2);
-        loader2.register_so_plugin(&second).expect("register");
+        loader2.register_plugin_artifact(&second).expect("register");
         let tree2 = loader2.tree_handle();
         tree2
             .create(
@@ -123,7 +123,7 @@ async fn dispose_then_reapply_works() {
         assert!(!handle.is_null());
         let root = Context::new();
         let loader = Loader::new(&root);
-        loader.register_so_plugin(&plugin).expect("register");
+        loader.register_plugin_artifact(&plugin).expect("register");
         let tree = loader.tree_handle();
         let entry = tree
             .create(
