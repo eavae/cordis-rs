@@ -184,10 +184,7 @@ impl TreeState {
     /// id (mirrors the TS flat store, where `tree.store[id]` resolves an
     /// entry no matter where it currently lives). Returns the entry and its
     /// root-first containing chain.
-    pub(crate) fn resolve_any(
-        &self,
-        id: &str,
-    ) -> Result<(Arc<Entry>, Vec<Arc<EntryGroup>>), String> {
+    pub(crate) fn resolve(&self, id: &str) -> Result<(Arc<Entry>, Vec<Arc<EntryGroup>>), String> {
         // Path ids (containing `:`) keep the hierarchical resolution;
         // anything else is a short id and hits the flat store directly
         // (mirrors `tree.store[id]`), avoiding a per-group scan.
@@ -398,25 +395,17 @@ impl EntryTree {
         result
     }
 
-    /// Finds an entry by id.
-    pub fn resolve(&self, id: &str) -> Option<Arc<Entry>> {
-        self.entries().into_iter().find(|entry| entry.id() == id)
-    }
-
     /// Resolves an entry by id, walking nested groups via `:` separators.
     pub fn resolve_path(&self, id: &str) -> Result<Arc<Entry>, String> {
         let state = self.state.load_full();
         state.resolve_chain(id).map(|(entry, _)| entry)
     }
 
-    /// Resolves an entry by its full path, falling back to its stable short
-    /// id (mirrors the TS flat store: `tree.store[id]` resolves an entry no
-    /// matter where it currently lives).
-    pub fn resolve_any(&self, id: &str) -> Result<Arc<Entry>, String> {
-        self.state
-            .load_full()
-            .resolve_any(id)
-            .map(|(entry, _)| entry)
+    /// Resolves an entry by its full path or its stable short id (mirrors
+    /// the TS flat store: `tree.store[id]` resolves an entry no matter
+    /// where it currently lives).
+    pub fn resolve(&self, id: &str) -> Result<Arc<Entry>, String> {
+        self.state.load_full().resolve(id).map(|(entry, _)| entry)
     }
 
     /// Resolves a group; `None` resolves the root group.
@@ -548,7 +537,7 @@ impl EntryTree {
     /// `id` may be the entry's full path or its stable short id; returns an
     /// error (instead of panicking) when the entry cannot be resolved.
     pub fn remove(self: &Arc<Self>, id: &str) -> Result<(), String> {
-        let entry = self.resolve_any(id)?;
+        let entry = self.resolve(id)?;
         let missing = std::cell::Cell::new(false);
         let removed_subtree = std::cell::RefCell::new(Vec::<Arc<Entry>>::new());
         self.state.rcu(|old| {
@@ -653,7 +642,7 @@ impl EntryTree {
     /// path or its stable short id; returns an error (instead of panicking)
     /// when the entry or the target group cannot be resolved.
     pub fn move_entry(self: &Arc<Self>, id: &str, parent: Option<&str>) -> Result<(), String> {
-        let entry = self.resolve_any(id)?;
+        let entry = self.resolve(id)?;
         // Pre-checks from the current snapshot (same no-op semantics as the
         // original): reject moves into the entry's own subtree (a cycle) and
         // same-group moves.
@@ -881,7 +870,7 @@ impl EntryTree {
     /// `id` may be the entry's full path or its stable short id; returns an
     /// error (instead of panicking) when the entry cannot be resolved.
     pub fn update_entry(&self, id: &str, options: PartialEntryOptions) -> Result<(), String> {
-        let entry = self.resolve_any(id)?;
+        let entry = self.resolve(id)?;
         entry.update(options, false, false);
         if entry.fiber.lock().is_none()
             && !entry.disabled()

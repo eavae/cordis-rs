@@ -208,7 +208,7 @@ async fn remove_group_disposes_late_children() {
         tree.await_tree().await;
 
         assert_eq!(tree.entries().len(), 0);
-        assert!(tree.resolve_any(&child.id()).is_err());
+        assert!(tree.resolve(&child.id()).is_err());
         assert!(
             child.fiber.lock().is_none(),
             "removed subtree entries must not keep a fiber"
@@ -238,7 +238,7 @@ async fn move_into_removed_group_errors() {
             .move_entry(&victim.id(), Some(&group.id()))
             .expect_err("move into a removed group must fail");
         assert!(error.contains("cannot resolve parent group"), "{error}");
-        assert!(tree.resolve_any(&victim.id()).is_ok());
+        assert!(tree.resolve(&victim.id()).is_ok());
         assert_eq!(tree.entries().len(), 1);
     }
     .await;

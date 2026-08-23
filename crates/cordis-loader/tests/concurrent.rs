@@ -94,7 +94,7 @@ fn assert_tree_invariants(tree: &EntryTree) {
             "entry {id} is not resolvable by path"
         );
         assert!(
-            tree.resolve(&id).is_some(),
+            tree.resolve_path(&id).is_ok(),
             "entry {id} is not resolvable by store lookup"
         );
     }
@@ -255,13 +255,13 @@ async fn baseline_move_then_remove_same_entry() {
             tree.move_entry(&stale_path, Some(&groups[1])).is_err(),
             "a stale full path must fail to resolve"
         );
-        assert!(tree.resolve_any("victim").is_ok(), "short id must resolve");
+        assert!(tree.resolve("victim").is_ok(), "short id must resolve");
         tree.await_tree().await;
 
         let id = victim.id();
         tree.remove(&id).expect("remove");
         tree.await_tree().await;
-        assert!(tree.resolve(&victim.id()).is_none());
+        assert!(tree.resolve_path(&victim.id()).is_err());
         assert!(victim.fiber.lock().is_none());
         assert_eq!(applied.load(Ordering::SeqCst), 1);
         assert_eq!(disposed.load(Ordering::SeqCst), 1, "exactly one dispose");
@@ -361,7 +361,7 @@ async fn same_entry_move_remove_interleaving() {
         "every move issued after the removal must fail"
     );
     assert!(
-        tree.resolve(&victim.id()).is_none(),
+        tree.resolve_path(&victim.id()).is_err(),
         "victim must be removed"
     );
     assert!(
@@ -428,7 +428,7 @@ async fn same_entry_concurrent_moves_are_consistent() {
     );
     assert_eq!(tree.entries().len(), 4 + 1);
     assert!(
-        tree.resolve_any("victim").is_ok(),
+        tree.resolve("victim").is_ok(),
         "victim stays resolvable by short id"
     );
     let victim_path = victim.id();
@@ -469,7 +469,7 @@ async fn baseline_remove_vs_settle_and_deferred_init() {
             tokio::time::timeout(Duration::from_secs(5), tree.await_tree())
                 .await
                 .expect("tree must settle");
-            assert!(tree.resolve(&id).is_none());
+            assert!(tree.resolve_path(&id).is_err());
             assert!(
                 entry.fiber.lock().is_none(),
                 "removed entry must never hold a fiber"
@@ -492,7 +492,7 @@ async fn baseline_remove_vs_settle_and_deferred_init() {
             tokio::time::timeout(Duration::from_secs(5), tree.await_tree())
                 .await
                 .expect("tree must settle after deferred init vs remove");
-            assert!(tree.resolve(&id).is_none());
+            assert!(tree.resolve_path(&id).is_err());
             assert!(
                 entry.fiber.lock().is_none(),
                 "deferred init must not start a fiber on a removed entry"
@@ -528,7 +528,7 @@ async fn remove_vs_settle_and_deferred_init_across_workers() {
         tokio::time::timeout(Duration::from_secs(5), tree.await_tree())
             .await
             .expect("tree must settle");
-        assert!(tree.resolve(&id).is_none());
+        assert!(tree.resolve_path(&id).is_err());
         assert!(
             entry.fiber.lock().is_none(),
             "removed entry must never hold a fiber"
@@ -549,7 +549,7 @@ async fn remove_vs_settle_and_deferred_init_across_workers() {
         tokio::time::timeout(Duration::from_secs(5), tree.await_tree())
             .await
             .expect("tree must settle after deferred init vs remove");
-        assert!(tree.resolve(&id).is_none());
+        assert!(tree.resolve_path(&id).is_err());
         assert!(
             entry.fiber.lock().is_none(),
             "deferred init must not start a fiber on a removed entry"
