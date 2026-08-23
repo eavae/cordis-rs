@@ -20,9 +20,11 @@ pub type WriteCallback = Arc<dyn Fn() + Send + Sync>;
 /// A single entry's options (mirrors `EntryOptions` in entry.ts).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct EntryOptions {
-    /// Stable entry id.
+    /// Stable entry id. Set at creation and immutable afterwards (mirrors
+    /// the TS side, where `update` excludes `id`).
     pub id: String,
-    /// Plugin name (or `cordis:` builtin).
+    /// Plugin name (or `cordis:` builtin). Immutable after creation, like
+    /// the id.
     pub name: String,
     /// Plugin config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +111,10 @@ pub struct TreeState {
     /// rebuilt group re-registers its node here; `parent_of` values stay
     /// untouched because they address groups by identity, not by node.
     pub groups: im::HashMap<u64, Arc<EntryGroup>>,
+    /// Short id → entry (mirrors the TS flat `tree.store`). Short ids are
+    /// immutable after creation, so this reverse index only changes on
+    /// create/remove; moving an entry keeps the same short id.
+    pub short_ids: im::HashMap<Arc<str>, Arc<Entry>>,
 }
 
 impl TreeState {
@@ -124,6 +130,7 @@ impl TreeState {
             root: root.clone(),
             parent_of: im::HashMap::new(),
             groups: im::HashMap::unit(0, root),
+            short_ids: im::HashMap::new(),
         }
     }
 
@@ -141,7 +148,7 @@ impl TreeState {
             let entry = current
                 .entries
                 .iter()
-                .find(|entry| entry.options.lock().id == *part)
+                .find(|entry| entry.short_id.as_ref() == *part)
                 .cloned()
                 .ok_or_else(|| format!("cannot resolve entry {id}"))?;
             if is_last {
@@ -166,26 +173,23 @@ impl TreeState {
         &self,
         id: &str,
     ) -> Result<(Arc<Entry>, Vec<Arc<EntryGroup>>), String> {
-        if let Ok(found) = self.resolve_chain(id) {
+        // Path ids (containing `:`) keep the hierarchical resolution;
+        // anything else is a short id and hits the flat store directly
+        // (mirrors `tree.store[id]`), avoiding a per-group scan.
+        if id.contains(EntryTree::SEP)
+            && let Ok(found) = self.resolve_chain(id)
+        {
             return Ok(found);
         }
         let entry = self
-            .find_by_short_id(id)
+            .short_ids
+            .get(id)
+            .cloned()
             .ok_or_else(|| format!("cannot resolve entry {id}"))?;
         let chain = self
             .chain_by_key(entry.key)
             .ok_or_else(|| format!("cannot resolve entry {id}"))?;
         Ok((entry, chain))
-    }
-
-    /// Finds the entry whose stable short id matches `id` anywhere in the
-    /// tree.
-    fn find_by_short_id(&self, id: &str) -> Option<Arc<Entry>> {
-        let mut entries = Vec::new();
-        collect_entries(&self.root, &mut entries);
-        entries
-            .into_iter()
-            .find(|entry| entry.options.lock().id == id)
     }
 
     /// The root-first chain of groups containing the entry identified by
@@ -392,11 +396,7 @@ impl EntryTree {
         }
         loop {
             let id = random_hex(8);
-            if !self
-                .entries()
-                .iter()
-                .any(|entry| entry.options.lock().id == id)
-            {
+            if !self.state.load_full().short_ids.contains_key(id.as_str()) {
                 options.id = id.clone();
                 return id;
             }
@@ -451,11 +451,14 @@ impl EntryTree {
                 let mut parent_of = old.parent_of.clone();
                 parent_of.insert(entry.key, group_owner_key(&group));
                 let mut groups = old.groups.clone();
+                let mut short_ids = old.short_ids.clone();
+                short_ids.insert(entry.short_id.clone(), entry.clone());
                 let new_root = rebuild_tree(&old.root, &[change], &mut groups);
                 Arc::new(TreeState {
                     root: new_root,
                     parent_of,
                     groups,
+                    short_ids,
                 })
             });
             entry
@@ -559,11 +562,14 @@ impl EntryTree {
             // behavior.
             let mut groups = old.groups.clone();
             groups.remove(&entry.key);
+            let mut short_ids = old.short_ids.clone();
+            short_ids.remove(entry.short_id.as_ref());
             let new_root = rebuild_tree(&old.root, &[change], &mut groups);
             Arc::new(TreeState {
                 root: new_root,
                 parent_of,
                 groups,
+                short_ids,
             })
         });
         if missing.get() {
@@ -709,11 +715,13 @@ impl EntryTree {
             let mut parent_of = old.parent_of.clone();
             parent_of.insert(entry.key, group_owner_key(&target));
             let mut groups = old.groups.clone();
+            let short_ids = old.short_ids.clone();
             let new_root = rebuild_tree(&old.root, &[source_change, target_change], &mut groups);
             Arc::new(TreeState {
                 root: new_root,
                 parent_of,
                 groups,
+                short_ids,
             })
         });
         if missing.get() {
@@ -941,6 +949,7 @@ impl EntryTree {
             };
             let parent_of = old.parent_of.clone();
             let mut groups = old.groups.clone();
+            let short_ids = old.short_ids.clone();
             // Register the new subgroup node under the owning entry's key so
             // chain resolution and `subgroup_of` can reach it.
             groups.insert(entry.key, subgroup.clone());
@@ -949,6 +958,7 @@ impl EntryTree {
                 root: new_root,
                 parent_of,
                 groups,
+                short_ids,
             })
         });
         // `rcu` returns the previous value; reload to get the committed
@@ -1239,6 +1249,11 @@ pub struct Entry {
     /// Stable identity key used by the tree's `parent_of` index. Never
     /// reused, so the index stays valid for the entry's whole lifetime.
     pub(crate) key: u64,
+    /// The entry's short id (its `options.id` at creation). Immutable after
+    /// creation (mirrors the TS side, where `update` excludes `id` and
+    /// `name`), so it can be read and indexed without taking the options
+    /// lock.
+    pub(crate) short_id: Arc<str>,
     /// The entry's resolved options.
     pub options: Mutex<EntryOptions>,
     /// The entry's root fiber, once applied.
@@ -1260,10 +1275,12 @@ impl Entry {
         let ctx = parent.ctx.clone();
         let ctx = ctx.with_isolate_layer().with_intercept_layer();
         let key = tree.next_key.fetch_add(1, Ordering::Relaxed);
+        let short_id: Arc<str> = Arc::from(options.id.as_str());
         let entry = Arc::new(Self {
             tree,
             ctx,
             key,
+            short_id,
             options: Mutex::new(options),
             fiber: Mutex::new(None),
             init_task: AtomicBool::new(false),
@@ -1316,7 +1333,7 @@ impl Entry {
     /// never observe a half-applied overlay reconfiguration.
     fn apply_overlay_layers(&self) {
         let isolate = self.options.lock().isolate.clone().unwrap_or_default();
-        let id = self.options.lock().id.clone();
+        let id = self.short_id.to_string();
         let intercept = self.options.lock().intercept.clone().unwrap_or_default();
         let mut isolate_map: HashMap<String, cordis_core::Label> = HashMap::new();
         for (name, value) in isolate {
@@ -1343,10 +1360,9 @@ impl Entry {
 
     /// The full id, prefixed by ancestor entry ids (mirrors `entry.id`).
     pub fn id(&self) -> String {
-        let id = self.options.lock().id.clone();
         match self.ancestor_entry() {
-            Some(ancestor) => format!("{}{}{}", ancestor.id(), EntryTree::SEP, id),
-            None => id,
+            Some(ancestor) => format!("{}{}{}", ancestor.id(), EntryTree::SEP, self.short_id),
+            None => self.short_id.to_string(),
         }
     }
 
@@ -1636,13 +1652,13 @@ impl Entry {
     pub fn get_outer_stack(&self) -> Vec<String> {
         let mut result = Vec::new();
         let mut entry: Option<Arc<Self>> = self.ancestor_entry();
-        let mut own_id = self.options.lock().id.clone();
+        let mut own_id = self.short_id.to_string();
         loop {
             let base = "cordis";
             result.push(format!("    at {base}#{own_id}"));
             match entry {
                 Some(current) => {
-                    own_id = current.options.lock().id.clone();
+                    own_id = current.short_id.to_string();
                     entry = current.ancestor_entry();
                 }
                 None => break,
@@ -1668,13 +1684,11 @@ impl std::fmt::Debug for Entry {
     }
 }
 
-/// Partial entry options for `update` (mirrors `Partial<EntryOptions>`).
+/// Partial entry options for `update` (mirrors the TS `update` signature,
+/// `Omit<EntryOptions, 'id' | 'name'>`: the id and name are immutable after
+/// creation, so they are not part of an update).
 #[derive(Clone, Debug, Default)]
 pub struct PartialEntryOptions {
-    /// Stable entry id.
-    pub id: Option<String>,
-    /// Plugin name (or `cordis:` builtin).
-    pub name: Option<String>,
     /// Plugin config.
     pub config: Option<serde_yaml_ng::Value>,
     /// Whether this entry is a group.
@@ -1695,8 +1709,8 @@ impl PartialEntryOptions {
     /// Builds a full `EntryOptions` for creation.
     pub fn into_options(&self, id: String, name: String) -> EntryOptions {
         EntryOptions {
-            id: self.id.clone().unwrap_or(id),
-            name: self.name.clone().unwrap_or(name),
+            id,
+            name,
             config: self.config.clone(),
             group: self.group,
             disabled: self.disabled,
@@ -1708,12 +1722,6 @@ impl PartialEntryOptions {
     }
 
     fn apply_to(&self, current: &mut EntryOptions) {
-        if let Some(id) = &self.id {
-            current.id = id.clone();
-        }
-        if let Some(name) = &self.name {
-            current.name = name.clone();
-        }
         if let Some(config) = &self.config {
             current.config = Some(config.clone());
         }
@@ -1739,12 +1747,6 @@ impl PartialEntryOptions {
 
     /// Applies every field; `None` values clear the current value.
     fn apply_full(&self, current: &mut EntryOptions) {
-        if let Some(id) = &self.id {
-            current.id = id.clone();
-        }
-        if let Some(name) = &self.name {
-            current.name = name.clone();
-        }
         current.config = self.config.clone();
         current.group = self.group;
         current.disabled = self.disabled;
@@ -1757,8 +1759,6 @@ impl PartialEntryOptions {
     /// Builds a partial update from a full options set (used by `read`).
     pub fn from_options(options: &EntryOptions) -> Self {
         Self {
-            id: Some(options.id.clone()),
-            name: Some(options.name.clone()),
             config: options.config.clone(),
             group: options.group,
             disabled: options.disabled,

@@ -397,13 +397,16 @@ impl Loader {
                 };
                 let mut parent_of = old.parent_of.clone();
                 let mut groups = old.groups.clone();
+                let mut short_ids = old.short_ids.clone();
                 for entry in &local_removed {
                     parent_of.remove(&entry.key);
                     // Drop the removed entry's group node too (if any).
                     groups.remove(&entry.key);
+                    short_ids.remove(entry.short_id.as_ref());
                 }
                 for entry in &created {
                     parent_of.insert(entry.key, group_owner_key(&group));
+                    short_ids.insert(entry.short_id.clone(), entry.clone());
                 }
                 let new_root = rebuild_tree(&old.root, &[change], &mut groups);
                 removed.extend(local_removed);
@@ -417,6 +420,7 @@ impl Loader {
                     root: new_root,
                     parent_of,
                     groups,
+                    short_ids,
                 })
             });
             (updates, created, removed, to_init)
@@ -450,7 +454,7 @@ impl Loader {
             .iter()
             .find(|entry| {
                 if !options.id.is_empty() {
-                    entry.options.lock().id == options.id
+                    entry.short_id.as_ref() == options.id.as_str()
                 } else {
                     entry.options.lock().name == options.name
                         && entry.options.lock().group == options.group
