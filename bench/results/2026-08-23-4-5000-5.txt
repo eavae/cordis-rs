@@ -1,0 +1,15 @@
+== rust (crates/cordis-loader/examples/tree_bench.rs) ==
+    Finished `release` profile [optimized] target(s) in 0.03s
+     Running `target/release/examples/tree_bench 4 5000 5`
+workers=4 size=5000 rounds=5
+serial_create_ms=65.375 serial_create_ops=5000 serial_create_ops_s=76482
+parallel_create_ms=54.743 parallel_create_ops=5000 parallel_create_ops_s=91336
+mixed_ms=430.789 mixed_ops=16248 mixed_ops_s=37717
+same_entry_contention_ms=12.652 same_entry_contention_ops=5000 same_entry_contention_ops_s=395184
+
+== js (cordis/bench/tree-bench.ts) ==
+workers=4 size=5000 rounds=5
+serial_create_ms=4128.989 serial_create_ops=5000 serial_create_ops_s=1211
+parallel_create_ms=3740.871 parallel_create_ops=5000 parallel_create_ops_s=1337
+mixed_ms=4262.479 mixed_ops=16248 mixed_ops_s=3812
+same_entry_contention_ms=98.267 same_entry_contention_ops=5000 same_entry_contention_ops_s=50882

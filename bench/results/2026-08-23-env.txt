@@ -1,0 +1,9 @@
+date: 2026-08-23
+os: macOS 26.6 (BuildVersion 25G72)
+cpu: Apple M4, 10 cores
+ram: 16 GB
+rust: 1.97.1 (8bab26f4f 2026-07-14)
+cargo: 1.97.1 (c980f4866 2026-06-30)
+cordis-rs commit: 1235d93
+node: v24.14.0
+cordis (JS) commit: 8cc9e33

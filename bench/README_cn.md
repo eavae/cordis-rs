@@ -25,11 +25,18 @@ scripts/bench.sh [workers] [size] [rounds]
 # 仅 Rust
 cargo run -p cordis-loader --release --example tree_bench -- 4 1000 5
 
-# 仅 JS（在 JS 仓库内，先 yarn install）
-yarn tsx bench/tree-bench.ts 4 1000 5
+# 仅 JS（脚本随本仓库托管，用 JS 仓库的 tsx 运行，先 yarn install）
+cd "$JS_CORDIS_ROOT" && yarn tsx /path/to/cordis-rs/bench/tree-bench.mts 4 1000 5
 ```
 
 JS 仓库默认取 `$HOME/codespace/cordis`，可用 `JS_CORDIS_ROOT` 覆盖。
+
+## JS 基准脚本
+
+JS 侧负载已随本仓库托管在 [`tree-bench.mts`](tree-bench.mts)，两侧脚本可以
+并排 review。它对应上游 `cordis/bench/tree-bench.ts`（commit `8cc9e33`），
+仅改动了 import：上游两个包改为从 `JS_CORDIS_ROOT` 解析，不再依赖 checkout
+内的相对路径；benchmark 正文与上游完全一致。
 
 ## 计数口径
 
@@ -62,3 +69,15 @@ create / move / remove（预建的 group 不计入）。
 
 记得 Rust 用 `--release`，在安静的机器上跑，两侧使用相同的
 `workers` / `size` / `rounds` 参数。
+
+## 结果与图表
+
+快照运行结果保存在 [`results/`](results)，并附有实测机器环境
+(`2026-08-23-*.txt`)。README 中的图表由默认参数的那份快照渲染:
+
+```sh
+scripts/bench_chart.py bench/results/2026-08-23-4-1000-7.txt -o docs/figures/bench.png
+```
+
+快照里还包含一次 5000 ops 的运行(以及一次仅 JS 侧的复测)，用于 README
+中的规模效应说明。

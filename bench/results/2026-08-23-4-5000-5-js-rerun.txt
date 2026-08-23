@@ -1,0 +1,7 @@
+# JS-only rerun of the size=5000 workload, to confirm the superlinear
+# scaling observed in 2026-08-23-4-5000-5.txt.
+workers=4 size=5000 rounds=5
+serial_create_ms=4201.154 serial_create_ops=5000 serial_create_ops_s=1190
+parallel_create_ms=3774.451 serial_create_ops=5000 serial_create_ops_s=1325
+mixed_ms=4843.326 mixed_ops=16248 mixed_ops_s=3355
+same_entry_contention_ms=97.663 same_entry_contention_ops=5000 same_entry_contention_ops_s=51197

@@ -27,8 +27,8 @@ echo "== rust (crates/cordis-loader/examples/tree_bench.rs) =="
 cat "$rust_out"
 
 echo
-echo "== js (cordis/bench/tree-bench.ts) =="
-(cd "$js_root" && yarn tsx bench/tree-bench.ts "$workers" "$size" "$rounds") > "$js_out"
+echo "== js (bench/tree-bench.mts run against the JS checkout) =="
+(cd "$js_root" && JS_CORDIS_ROOT="$js_root" yarn tsx "$root/bench/tree-bench.mts" "$workers" "$size" "$rounds") > "$js_out"
 cat "$js_out"
 
 echo

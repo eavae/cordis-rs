@@ -27,12 +27,21 @@ scripts/bench.sh [workers] [size] [rounds]
 # Rust alone
 cargo run -p cordis-loader --release --example tree_bench -- 4 1000 5
 
-# JS alone (inside the JS checkout, after `yarn install`)
-yarn tsx bench/tree-bench.ts 4 1000 5
+# JS alone (the script lives in this repo; run it with the JS checkout's
+# toolchain, after `yarn install`)
+cd "$JS_CORDIS_ROOT" && yarn tsx /path/to/cordis-rs/bench/tree-bench.mts 4 1000 5
 ```
 
 The JS checkout defaults to `$HOME/codespace/cordis` and can be overridden
 with `JS_CORDIS_ROOT`.
+
+## JS benchmark source
+
+The JS workload is vendored at [`tree-bench.mts`](tree-bench.mts) so both
+sides can be reviewed side by side. It mirrors upstream
+`cordis/bench/tree-bench.ts` (commit `8cc9e33`); only the imports are
+changed — the upstream packages are resolved from `JS_CORDIS_ROOT` instead
+of the checkout-relative layout. The benchmark body is otherwise identical.
 
 ## Counting
 
@@ -72,3 +81,16 @@ not the whole story:
 
 Always build Rust in `--release` mode and run on a quiet machine; use the
 same `workers`/`size`/`rounds` arguments on both sides.
+
+## Results and chart
+
+Snapshot runs are kept in [`results/`](results) together with the measured
+machine environment (`2026-08-23-*.txt`). The README chart is rendered from
+the default-parameter snapshot:
+
+```sh
+scripts/bench_chart.py bench/results/2026-08-23-4-1000-7.txt -o docs/figures/bench.png
+```
+
+The snapshot also includes a 5000-ops run (and a JS-only rerun) used for
+the scale note in the README.
