@@ -74,7 +74,7 @@ pub struct EntryGroup {
     /// The entry that owns this group (`None` for the root group).
     pub entry: Option<Arc<Entry>>,
     /// Direct child entries of this group, in config order.
-    pub entries: Arc<Vec<Arc<Entry>>>,
+    pub entries: im::Vector<Arc<Entry>>,
     /// The subgroups attached under group-child entries (owning entry →
     /// subgroup node).
     pub subgroups: Arc<Vec<(Arc<Entry>, Arc<EntryGroup>)>>,
@@ -117,7 +117,7 @@ impl TreeState {
         let root = Arc::new(EntryGroup {
             ctx,
             entry: None,
-            entries: Arc::new(Vec::new()),
+            entries: im::Vector::new(),
             subgroups: Arc::new(Vec::new()),
         });
         Self {
@@ -433,10 +433,15 @@ impl EntryTree {
                     .resolve_group_chain(parent)
                     .expect("cannot resolve parent group");
                 let group = chain.last().expect("group chain").clone();
-                let mut entries = group.entries.as_ref().clone();
+                let mut entries = group.entries.clone();
                 let position = position.min(entries.len());
-                entries.insert(position, entry.clone());
-                let entries = Arc::new(entries);
+                if position == 0 {
+                    entries.push_front(entry.clone());
+                } else if position == entries.len() {
+                    entries.push_back(entry.clone());
+                } else {
+                    entries.insert(position, entry.clone());
+                }
                 let change = StructuralChange {
                     chain,
                     apply: Box::new(move |node| {
@@ -527,19 +532,23 @@ impl EntryTree {
             let change = StructuralChange {
                 chain,
                 apply: Box::new(move |node| {
-                    let entries: Vec<Arc<Entry>> = node
-                        .entries
+                    // Remove by index: `im::Vector` removal is O(log n), and
+                    // the linear scan is the same cost a full filtered
+                    // rebuild would pay, without the tree-node churn.
+                    let mut entries = node.entries.clone();
+                    if let Some(index) = entries
                         .iter()
-                        .filter(|candidate| !Arc::ptr_eq(candidate, &entry_for_change))
-                        .cloned()
-                        .collect();
+                        .position(|candidate| Arc::ptr_eq(candidate, &entry_for_change))
+                    {
+                        entries.remove(index);
+                    }
                     let subgroups: Vec<(Arc<Entry>, Arc<EntryGroup>)> = node
                         .subgroups
                         .iter()
                         .filter(|(owner, _)| !Arc::ptr_eq(owner, &entry_for_change))
                         .cloned()
                         .collect();
-                    rebuild_group(node, Arc::new(entries), Arc::new(subgroups))
+                    rebuild_group(node, entries, Arc::new(subgroups))
                 }),
             };
             let mut parent_of = old.parent_of.clone();
@@ -667,19 +676,20 @@ impl EntryTree {
             let source_change = StructuralChange {
                 chain: source_chain,
                 apply: Box::new(move |node| {
-                    let entries: Vec<Arc<Entry>> = node
-                        .entries
+                    let mut entries = node.entries.clone();
+                    if let Some(index) = entries
                         .iter()
-                        .filter(|candidate| !Arc::ptr_eq(candidate, &entry_for_source))
-                        .cloned()
-                        .collect();
+                        .position(|candidate| Arc::ptr_eq(candidate, &entry_for_source))
+                    {
+                        entries.remove(index);
+                    }
                     let subgroups: Vec<(Arc<Entry>, Arc<EntryGroup>)> = node
                         .subgroups
                         .iter()
                         .filter(|(owner, _)| !Arc::ptr_eq(owner, &entry_for_source))
                         .cloned()
                         .collect();
-                    rebuild_group(node, Arc::new(entries), Arc::new(subgroups))
+                    rebuild_group(node, entries, Arc::new(subgroups))
                 }),
             };
             let entry_for_target = entry.clone();
@@ -687,13 +697,13 @@ impl EntryTree {
             let target_change = StructuralChange {
                 chain: target_chain,
                 apply: Box::new(move |node| {
-                    let mut entries = node.entries.as_ref().clone();
-                    entries.push(entry_for_target.clone());
+                    let mut entries = node.entries.clone();
+                    entries.push_back(entry_for_target.clone());
                     let mut subgroups = node.subgroups.as_ref().clone();
                     if let Some(subgroup) = &subgroup_for_target {
                         subgroups.push((entry_for_target.clone(), subgroup.clone()));
                     }
-                    rebuild_group(node, Arc::new(entries), Arc::new(subgroups))
+                    rebuild_group(node, entries, Arc::new(subgroups))
                 }),
             };
             let mut parent_of = old.parent_of.clone();
@@ -915,7 +925,7 @@ impl EntryTree {
             let subgroup = Arc::new(EntryGroup {
                 ctx: entry.ctx.clone(),
                 entry: Some(entry.clone()),
-                entries: Arc::new(Vec::new()),
+                entries: im::Vector::new(),
                 subgroups: Arc::new(Vec::new()),
             });
             let chain = chain_to_group(old, &containing).expect("containing group chain");
@@ -985,7 +995,7 @@ impl EntryTree {
 /// while replacing the structural lists.
 pub(crate) fn rebuild_group(
     node: &Arc<EntryGroup>,
-    entries: Arc<Vec<Arc<Entry>>>,
+    entries: im::Vector<Arc<Entry>>,
     subgroups: Arc<Vec<(Arc<Entry>, Arc<EntryGroup>)>>,
 ) -> Arc<EntryGroup> {
     Arc::new(EntryGroup {

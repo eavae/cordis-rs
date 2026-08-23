@@ -380,16 +380,15 @@ impl Loader {
                     .filter(|entry| !next_entries.iter().any(|next| Arc::ptr_eq(next, entry)))
                     .cloned()
                     .collect();
-                let mut final_entries: Vec<Arc<Entry>> = group
+                let mut final_entries: im::Vector<Arc<Entry>> = group
                     .entries
                     .iter()
                     .filter(|entry| !local_removed.iter().any(|gone| Arc::ptr_eq(gone, entry)))
                     .cloned()
                     .collect();
                 for entry in &created {
-                    final_entries.push(entry.clone());
+                    final_entries.push_back(entry.clone());
                 }
-                let final_entries = Arc::new(final_entries);
                 let change = StructuralChange {
                     chain,
                     apply: Box::new(move |node| {
