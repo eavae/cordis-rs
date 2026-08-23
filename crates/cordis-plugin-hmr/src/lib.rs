@@ -1,7 +1,9 @@
 //! Cordis HMR plugin.
 //!
-//! File watching with debounce and ignored globs; config files owned by the
-//! include plugin are refreshed instead of triggering a reload.
+//! File watching with debounce and ignored globs. Changes are routed to
+//! config-file owners through the `hmr/config-change` event: the first
+//! truthy `serial` listener claims the file (e.g. the include plugin
+//! refreshes its tree), and only unclaimed files emit `hmr/change`.
 
 pub mod build;
 pub mod graph;
@@ -13,7 +15,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cordis_core::{Context, Effect, Service, sync_disposer};
-use cordis_loader::Loader;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Deserialize;
 
@@ -78,9 +79,8 @@ pub fn hmr_plugin() -> cordis_core::Plugin {
     Plugin {
         is_group: false,
         name: Some("hmr".to_string()),
-        inject: vec![("loader".to_string(), None)],
+        inject: vec![],
         apply: Arc::new(|ctx: &Context, config: &Arc<dyn Any + Send + Sync>| {
-            let loader = ctx.get::<Loader>().expect("loader");
             let config = config
                 .downcast_ref::<serde_yaml_ng::Value>()
                 .and_then(|value| serde_yaml_ng::from_value::<HmrConfig>(value.clone()).ok())
@@ -89,7 +89,7 @@ pub fn hmr_plugin() -> cordis_core::Plugin {
                 || std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
                 PathBuf::from,
             );
-            let watcher = FileWatcher::start(ctx.clone(), loader, config, base_dir);
+            let watcher = FileWatcher::start(ctx.clone(), config, base_dir);
             Effect::Disposer(sync_disposer(move || {
                 watcher.stop();
             }))
@@ -106,12 +106,7 @@ pub struct FileWatcher {
 
 impl FileWatcher {
     /// Starts watching; returns a handle that stops the watcher on drop.
-    pub fn start(
-        ctx: Context,
-        loader: Arc<Loader>,
-        config: HmrConfig,
-        base_dir: PathBuf,
-    ) -> Arc<Self> {
+    pub fn start(ctx: Context, config: HmrConfig, base_dir: PathBuf) -> Arc<Self> {
         let (tx, rx) = std::sync::mpsc::channel();
         let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<PathBuf>(64);
         let watcher = match RecommendedWatcher::new(
@@ -166,7 +161,7 @@ impl FileWatcher {
                 pending = Some(path);
                 tokio::time::sleep(std::time::Duration::from_millis(debounce)).await;
                 if let Some(path) = pending.take() {
-                    route_change(&ctx, &loader, &path).await;
+                    route_change(&ctx, &path).await;
                 }
             }
         });
@@ -212,15 +207,27 @@ fn compile_ignored(patterns: &[String], base: &Path) -> Arc<dyn Fn(&Path) -> boo
     })
 }
 
-async fn route_change(ctx: &Context, loader: &Loader, path: &Path) {
-    // Config files owned by the include plugin are refreshed, not reloaded.
-    if cordis_plugin_include::refresh_include_file(loader, path).await {
-        return;
+async fn route_change(ctx: &Context, path: &Path) {
+    // Ask config-file owners (e.g. the include plugin) to claim the change;
+    // the first truthy `serial` listener short-circuits. Only files nobody
+    // claims are broadcast as `hmr/change`.
+    let claimed = ctx
+        .serial("hmr/config-change", &[Arc::new(path.to_path_buf())], None)
+        .await
+        .map_or_else(
+            |error| {
+                ctx.logger()
+                    .error(format!("hmr/config-change listener failed: {error}"));
+                false
+            },
+            |result| result.is_some(),
+        );
+    if !claimed {
+        ctx.emit(
+            "hmr/change",
+            &[Arc::new(path.to_string_lossy().into_owned())],
+        );
     }
-    ctx.emit(
-        "hmr/change",
-        &[Arc::new(path.to_string_lossy().into_owned())],
-    );
 }
 
 /// Validates an HMR config (defaults + field shape).

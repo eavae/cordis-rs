@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cordis_core::{Context, Effect, Plugin, sync_disposer};
+use cordis_core::{Context, Effect, EventOptions, Plugin, event_listener_async, sync_disposer};
 use cordis_loader::{
     EntryGroup, EntryOptions, IsolateValue, Loader, atomic_write, parse_config, serialize_config,
 };
@@ -151,7 +151,40 @@ pub fn include_plugin() -> Plugin {
                 })
                 .expect("include entry");
             let subgroup = loader.tree_handle().attach_subgroup(&entry);
-            let loader = loader;
+
+            // Claim config-file changes: HMR broadcasts `hmr/config-change`
+            // and the first truthy `serial` listener wins, so include can
+            // refresh its tree without HMR knowing about the include plugin
+            // (mirrors the TS `Include.refresh` path). The listener is an
+            // effect of this entry's fiber, so it is removed on disposal.
+            let handler_loader = loader.clone();
+            let handler_subgroup = subgroup.clone();
+            let handler_config = config.clone();
+            let handler_ctx = entry.ctx.clone();
+            ctx.on(
+                "hmr/config-change",
+                event_listener_async(move |args, _next| {
+                    let changed = args
+                        .first()
+                        .and_then(|arg| arg.downcast_ref::<PathBuf>())
+                        .cloned();
+                    let loader = handler_loader.clone();
+                    let subgroup = handler_subgroup.clone();
+                    let config = handler_config.clone();
+                    let ctx = handler_ctx.clone();
+                    async move {
+                        let Some(changed) = changed else {
+                            return Ok(None);
+                        };
+                        let claimed =
+                            refresh_if_owned(&loader, &subgroup, &config, &ctx, &changed).await;
+                        Ok(claimed.then(|| -> Arc<dyn Any + Send + Sync> { Arc::new(()) }))
+                    }
+                }),
+                EventOptions::default(),
+            )
+            .expect("register hmr/config-change listener");
+
             Effect::Async(Box::pin(async move {
                 mount_include(&loader, &subgroup, &config, &entry).await;
                 Ok(sync_disposer(|| {}))
@@ -228,43 +261,38 @@ async fn mount_include(
     }))));
 }
 
-/// Refreshes the include entry whose config file is `filename` (config file
-/// changes trigger a reload of the include tree instead of an HMR).
-pub async fn refresh_include_file(loader: &Loader, filename: &Path) -> bool {
+/// Refreshes this include tree when `filename` is the config file it owns.
+///
+/// Returns whether the file was claimed. The include plugin registers this
+/// as its `hmr/config-change` listener, so HMR never needs to know how
+/// config files are owned (config file changes reload the include tree
+/// instead of triggering an HMR).
+async fn refresh_if_owned(
+    loader: &Loader,
+    subgroup: &Arc<EntryGroup>,
+    config: &IncludeConfig,
+    ctx: &Context,
+    filename: &Path,
+) -> bool {
     let canonical = match fs::canonicalize(filename) {
         Ok(path) => path,
         Err(_) => filename.to_path_buf(),
     };
-    for entry in loader.tree_handle().entries() {
-        let Some(config) = entry.options.lock().config.clone() else {
-            continue;
-        };
-        let Ok(config) = serde_yaml_ng::from_value::<IncludeConfig>(config) else {
-            continue;
-        };
-        let candidate = fs::canonicalize(resolve_path(&config.path))
-            .unwrap_or_else(|_| resolve_path(&config.path));
-        if candidate != canonical {
-            continue;
-        }
-        let Some(subgroup) = entry.subgroup() else {
-            continue;
-        };
-        if fs::read_to_string(&canonical).is_err() {
-            continue;
-        }
-        let data = parse_config(&canonical).unwrap_or_default();
-        let patched = apply_patches(
-            data,
-            config.patches.as_deref().unwrap_or_default(),
-            &entry.ctx,
-        );
-
-        loader.read_group(&subgroup, patched).await;
-
-        return true;
+    let owned =
+        fs::canonicalize(resolve_path(&config.path)).unwrap_or_else(|_| resolve_path(&config.path));
+    if canonical != owned {
+        return false;
     }
-    false
+    if fs::read_to_string(&canonical).is_err() {
+        return false;
+    }
+    let data = parse_config(&canonical).unwrap_or_default();
+    let patched = apply_patches(data, config.patches.as_deref().unwrap_or_default(), ctx);
+    // Re-resolve the current subgroup node: structural snapshots are
+    // immutable, so the captured handle may be stale after reloads.
+    let subgroup = loader.tree_handle().current_group(subgroup);
+    loader.read_group(&subgroup, patched).await;
+    true
 }
 
 /// Shared per-instance state for the debounced write-back path.

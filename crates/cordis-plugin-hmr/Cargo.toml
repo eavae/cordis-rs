@@ -13,7 +13,6 @@ workspace = true
 [dependencies]
 cordis-core = { path = "../cordis-core" }
 cordis-loader = { path = "../cordis-loader" }
-cordis-plugin-include = { path = "../cordis-plugin-include" }
 parking_lot.workspace = true
 tokio.workspace = true
 notify.workspace = true
@@ -21,3 +20,6 @@ serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
 anyhow.workspace = true
+
+[dev-dependencies]
+cordis-plugin-include = { path = "../cordis-plugin-include" }

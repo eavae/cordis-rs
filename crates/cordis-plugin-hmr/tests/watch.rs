@@ -60,7 +60,6 @@ async fn change_event_and_ignored() {
     async {
         let dir = temp_dir("event");
         let root = Context::new();
-        let loader = Loader::new(&root);
         let changes = Arc::new(Mutex::new(Vec::new()));
         drop(
             root.on(
@@ -81,7 +80,6 @@ async fn change_event_and_ignored() {
 
         let watcher = FileWatcher::start(
             root.clone(),
-            loader,
             HmrConfig {
                 base: Some(dir.to_string_lossy().into_owned()),
                 root: vec![".".to_string()],
@@ -198,7 +196,6 @@ async fn include_config_refresh() {
         // Change the include config file → refresh, no hmr/change.
         let watcher = FileWatcher::start(
             root.clone(),
-            loader.clone(),
             HmrConfig {
                 base: Some(dir.to_string_lossy().into_owned()),
                 root: vec![".".to_string()],
