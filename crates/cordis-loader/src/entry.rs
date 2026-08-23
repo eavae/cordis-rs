@@ -1441,9 +1441,9 @@ impl Entry {
             if create {
                 *current = options.into_options(current.id.clone(), current.name.clone());
             } else if clear_missing {
-                options.apply_full(&mut current);
+                options.overwrite_into(&mut current);
             } else {
-                options.apply_to(&mut current);
+                options.merge_into(&mut current);
             }
         }
 
@@ -1759,7 +1759,9 @@ impl PartialEntryOptions {
         }
     }
 
-    fn apply_to(&self, current: &mut EntryOptions) {
+    /// Merges the present fields into `current`; `None` fields leave the
+    /// current value untouched (partial update).
+    fn merge_into(&self, current: &mut EntryOptions) {
         if let Some(config) = &self.config {
             current.config = Some(config.clone());
         }
@@ -1783,8 +1785,9 @@ impl PartialEntryOptions {
         }
     }
 
-    /// Applies every field; `None` values clear the current value.
-    fn apply_full(&self, current: &mut EntryOptions) {
+    /// Overwrites every field in `current`; `None` values clear the current
+    /// value (full update, used when missing fields must be removed).
+    fn overwrite_into(&self, current: &mut EntryOptions) {
         current.config = self.config.clone();
         current.group = self.group;
         current.disabled = self.disabled;
