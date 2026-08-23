@@ -52,31 +52,15 @@ impl<T: Send + Sync + 'static> List<T> {
         )
     }
 
-    /// A snapshot iterator over the items.
-    pub fn iter(&self) -> Vec<Arc<T>> {
+    /// A snapshot of the current items (insertion order).
+    ///
+    /// The list is locked while the snapshot is taken, so the returned
+    /// values remain valid even if the context is disposed afterwards.
+    pub fn snapshot(&self) -> Vec<Arc<T>> {
         self.inner
             .lock()
             .iter()
             .map(|(_, value)| value.clone())
-            .collect()
-    }
-
-    /// Filters the items.
-    pub fn filter(&self, predicate: impl Fn(&T) -> bool) -> Vec<Arc<T>> {
-        self.inner
-            .lock()
-            .iter()
-            .filter(|(_, value)| predicate(value))
-            .map(|(_, value)| value.clone())
-            .collect()
-    }
-
-    /// Maps the items.
-    pub fn map<U>(&self, mapper: impl Fn(&T) -> U) -> Vec<U> {
-        self.inner
-            .lock()
-            .iter()
-            .map(|(_, value)| mapper(value))
             .collect()
     }
 }
@@ -93,7 +77,7 @@ impl<T> Default for List<T> {
 impl<T: fmt::Debug + Send + Sync + 'static> fmt::Debug for List<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()
-            .entries(self.iter().iter().map(|value| &**value))
+            .entries(self.snapshot().iter().map(|value| &**value))
             .finish()
     }
 }
