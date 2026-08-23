@@ -12,7 +12,7 @@ use cordis_core::{Context, Fiber, Plugin, PluginSpec};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use crate::evaluator::{MinijinjaEvaluator, evaluate_config};
+use crate::evaluator::{ConfigEvaluator, MinijinjaEvaluator, evaluate_config};
 
 /// The tree's write callback (config write-back).
 pub type WriteCallback = Arc<dyn Fn() + Send + Sync>;
@@ -251,6 +251,11 @@ impl TreeState {
 pub struct EntryTree {
     /// The tree's context (the loader's own context).
     pub ctx: Context,
+    /// The config expression evaluator used for `!expr` in entry configs
+    /// (defaults to [`MinijinjaEvaluator`]). Replaceable at runtime, so a
+    /// different evaluator or custom `!expr` functions never require
+    /// touching the entry core.
+    evaluator: Mutex<Arc<dyn ConfigEvaluator>>,
     /// Whether apply/reload logs are emitted.
     pub enable_logs: bool,
     /// Name → plugin table (builtins/mocks; `.so` loading is handled by the
@@ -279,8 +284,14 @@ impl EntryTree {
 
     /// Creates a tree with an empty root group.
     pub fn new(ctx: &Context) -> Arc<Self> {
+        Self::with_evaluator(ctx, Arc::new(MinijinjaEvaluator::new()))
+    }
+
+    /// Creates a tree with an explicit config expression evaluator.
+    pub fn with_evaluator(ctx: &Context, evaluator: Arc<dyn ConfigEvaluator>) -> Arc<Self> {
         Arc::new(Self {
             ctx: ctx.clone(),
+            evaluator: Mutex::new(evaluator),
             enable_logs: true,
             plugins: Arc::new(ArcSwap::from_pointee(HashMap::new())),
             builtins: Arc::new(ArcSwap::from_pointee(HashMap::new())),
@@ -290,6 +301,16 @@ impl EntryTree {
             tasks: Arc::new(AtomicUsize::new(0)),
             tasks_notify: Arc::new(Notify::new()),
         })
+    }
+
+    /// The config expression evaluator used for `!expr` in entry configs.
+    pub fn evaluator(&self) -> Arc<dyn ConfigEvaluator> {
+        self.evaluator.lock().clone()
+    }
+
+    /// Replaces the config expression evaluator at runtime.
+    pub fn set_evaluator(&self, evaluator: Arc<dyn ConfigEvaluator>) {
+        *self.evaluator.lock() = evaluator;
     }
 
     /// Resolves a plugin by name. `cordis:` names hit builtins only; other
@@ -1558,7 +1579,8 @@ impl Entry {
         let Some(loader) = self.tree.ctx.get::<crate::Loader>() else {
             return Ok(Some(Arc::new(config) as Arc<dyn Any + Send + Sync>));
         };
-        evaluate_config(&config, &MinijinjaEvaluator, &loader.eval_env())
+        let evaluator = self.tree.evaluator();
+        evaluate_config(&config, &*evaluator, &loader.eval_env())
             .map(|value| Some(Arc::new(value) as Arc<dyn Any + Send + Sync>))
             .map_err(|error| format!("config evaluation failed: {error}"))
     }

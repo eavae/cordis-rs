@@ -15,7 +15,7 @@ use crate::entry::{
     Entry, EntryGroup, EntryOptions, EntryTree, PartialEntryOptions, StructuralChange, TreeState,
     current_group_chain, group_owner_key, rebuild_group, rebuild_tree,
 };
-use crate::evaluator::EvalEnv;
+use crate::evaluator::{ConfigEvaluator, EvalEnv};
 use crate::so::{NativePluginLoader, PluginArtifact, PluginLoader, SoPlugin};
 
 /// The plugin loader service (mirrors `Loader` in loader/index.ts).
@@ -116,6 +116,17 @@ impl Loader {
     /// Overrides the base url used by `!expr` `base_url()`.
     pub fn set_base_url(&self, base_url: impl Into<String>) {
         *self.base_url.lock() = base_url.into();
+    }
+
+    /// Overrides the config expression evaluator used for `!expr` in entry
+    /// configs (defaults to [`crate::MinijinjaEvaluator`]).
+    ///
+    /// A custom [`ConfigEvaluator`] (or a
+    /// [`MinijinjaEvaluator`](crate::MinijinjaEvaluator) extended with
+    /// [`with_function`](crate::MinijinjaEvaluator::with_function) functions)
+    /// replaces the default without modifying the loader core.
+    pub fn set_config_evaluator(&self, evaluator: Arc<dyn ConfigEvaluator>) {
+        self.tree.set_evaluator(evaluator);
     }
 
     /// Returns the underlying tree handle.

@@ -129,7 +129,7 @@ async fn meta_config_apply_and_validation() {
         // (config-expression integration point).
         let evaluated = evaluate_config(
             &raw,
-            &MinijinjaEvaluator,
+            &MinijinjaEvaluator::default(),
             &EvalEnv {
                 platform: "darwin".to_string(),
                 base_url: "https://example.com".to_string(),

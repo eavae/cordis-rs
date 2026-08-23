@@ -15,7 +15,8 @@ pub mod so;
 pub use config::{atomic_write, parse_config, serialize_config, to_sorted_value};
 pub use entry::{Entry, EntryGroup, EntryOptions, EntryTree, IsolateValue, PartialEntryOptions};
 pub use evaluator::{
-    ConfigEvaluator, EvalEnv, EvalError, MinijinjaEvaluator, evaluate_config, reject_exprs,
+    ConfigEvaluator, EvalEnv, EvalError, MinijinjaEvaluator, MinijinjaFunction, evaluate_config,
+    reject_exprs,
 };
 pub use host_runtime::{HostRuntime, host_spawn};
 pub use loader::{Loader, LoaderIntercept, group_plugin};

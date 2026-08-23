@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use serde_yaml_ng::Value;
 use serde_yaml_ng::value::{Tag, TaggedValue};
@@ -33,23 +34,72 @@ impl fmt::Display for EvalError {
 }
 
 /// Evaluates a single `!expr` string to a YAML value.
-pub trait ConfigEvaluator {
+pub trait ConfigEvaluator: Send + Sync {
     /// Evaluates `expr` with `env`.
     fn evaluate(&self, expr: &str, env: &EvalEnv) -> Result<Value, EvalError>;
 }
 
-/// The default minijinja-based evaluator.
-pub struct MinijinjaEvaluator;
+/// A minijinja function provider: registers one or more functions on a
+/// fresh environment for each evaluation.
+///
+/// The provider runs once per `!expr` evaluation with the current
+/// [`EvalEnv`], so custom functions can close over `env()` values, the
+/// platform or the base url. The three built-in functions (`env`,
+/// `platform`, `base_url`) are registered by
+/// [`MinijinjaEvaluator::default`]; extra functions are appended with
+/// [`MinijinjaEvaluator::with_function`] without touching the evaluator
+/// core.
+pub type MinijinjaFunction =
+    Arc<dyn Fn(&mut minijinja::Environment<'static>, &EvalEnv) + Send + Sync>;
+
+/// The default minijinja-based evaluator, extensible with custom functions.
+pub struct MinijinjaEvaluator {
+    functions: Vec<MinijinjaFunction>,
+}
+
+impl MinijinjaEvaluator {
+    /// An evaluator with the built-in `env`/`platform`/`base_url` functions.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Appends a function provider; the built-in functions stay registered.
+    pub fn with_function(mut self, function: MinijinjaFunction) -> Self {
+        self.functions.push(function);
+        self
+    }
+
+    /// The registered function providers.
+    pub fn functions(&self) -> &[MinijinjaFunction] {
+        &self.functions
+    }
+}
+
+impl Default for MinijinjaEvaluator {
+    fn default() -> Self {
+        Self {
+            functions: vec![Arc::new(register_builtins)],
+        }
+    }
+}
+
+/// Registers the `env`/`platform`/`base_url` functions, bound to the
+/// evaluation env of the current call.
+fn register_builtins(environment: &mut minijinja::Environment<'static>, env: &EvalEnv) {
+    let vars = env.env_vars.clone();
+    environment.add_function("env", move |name: String| vars.get(&name).cloned());
+    let platform = env.platform.clone();
+    environment.add_function("platform", move || platform.clone());
+    let base_url = env.base_url.clone();
+    environment.add_function("base_url", move || base_url.clone());
+}
 
 impl ConfigEvaluator for MinijinjaEvaluator {
     fn evaluate(&self, expr: &str, env: &EvalEnv) -> Result<Value, EvalError> {
-        let platform = env.platform.clone();
-        let base_url = env.base_url.clone();
-        let vars = env.env_vars.clone();
         let mut environment = minijinja::Environment::new();
-        environment.add_function("env", move |name: String| vars.get(&name).cloned());
-        environment.add_function("platform", move || platform.clone());
-        environment.add_function("base_url", move || base_url.clone());
+        for function in &self.functions {
+            function(&mut environment, env);
+        }
 
         let compiled = environment
             .compile_expression(expr)
