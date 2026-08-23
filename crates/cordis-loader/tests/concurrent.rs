@@ -21,7 +21,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use cordis_core::{Context, Effect, sync_disposer};
@@ -271,16 +271,20 @@ async fn baseline_move_then_remove_same_entry() {
     .await;
 }
 
-/// Stress: W workers move the same entry between groups (by its stable short
-/// id, so relocations never invalidate it) while one worker also removes it
-/// mid-flight. Moves issued after the removal fail with a resolve error (the
-/// Rust equivalent of the JS `update()` throwing on a missing entry); the
-/// tree is never corrupted, the fiber is disposed at most once, and no
-/// removed entry keeps a fiber.
+/// Deterministic interleaving: W workers move the same entry between groups
+/// (by its stable short id, so relocations never invalidate it). After a
+/// first wave of moves, the workers rendezvous: everyone else parks with
+/// moves still queued, worker `WORKERS - 1` removes the entry, and only then
+/// are they released. Every move issued after the release is guaranteed to
+/// land after the removal and fail with a resolve error (the Rust equivalent
+/// of the JS `update()` throwing on a missing entry); the tree is never
+/// corrupted, the fiber is disposed exactly once, and no removed entry keeps
+/// a fiber.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn same_entry_move_remove_interleaving() {
     const WORKERS: usize = 4;
-    const MOVES_PER_WORKER: usize = 24;
+    const MOVES_BEFORE_REMOVE: usize = 16;
+    const MOVES_AFTER_REMOVE: usize = 16;
 
     let root = Context::new();
     let loader = Loader::new(&root);
@@ -292,16 +296,42 @@ async fn same_entry_move_remove_interleaving() {
     let victim = tree.create(opts("victim", "noop", false), None, 0).await;
     tree.await_tree().await;
 
-    let barrier = Arc::new(tokio::sync::Barrier::new(WORKERS));
+    let start = Arc::new(tokio::sync::Barrier::new(WORKERS));
+    let paused = Arc::new(AtomicUsize::new(0));
+    let (release_tx, release_rx) = tokio::sync::watch::channel(false);
     let mut handles = Vec::new();
     for w in 0..WORKERS {
         let tree = tree.clone();
-        let barrier = barrier.clone();
+        let start = start.clone();
+        let paused = paused.clone();
+        let release_tx = release_tx.clone();
+        let release_rx = release_rx.clone();
         let groups = groups.clone();
         handles.push(tokio::task::spawn(async move {
-            barrier.wait().await;
+            start.wait().await;
+            for round in 0..MOVES_BEFORE_REMOVE {
+                let group = &groups[(w + round) % groups.len()];
+                tree.move_entry("victim", Some(group)).expect("move_entry");
+            }
+            if w == WORKERS - 1 {
+                // Wait until every other worker is parked with moves still
+                // queued, then remove: the removal is guaranteed to land
+                // between the other workers' move phases.
+                while paused.load(Ordering::Acquire) != WORKERS - 1 {
+                    tokio::task::yield_now().await;
+                }
+                tree.remove("victim").expect("remove");
+                release_tx.send(true).expect("release workers");
+            } else {
+                paused.fetch_add(1, Ordering::AcqRel);
+                let mut release_rx = release_rx;
+                release_rx
+                    .wait_for(|released| *released)
+                    .await
+                    .expect("workers must be released");
+            }
             let mut move_errors = 0usize;
-            for round in 0..MOVES_PER_WORKER {
+            for round in 0..MOVES_AFTER_REMOVE {
                 let group = &groups[(w + round) % groups.len()];
                 match tree.move_entry("victim", Some(group)) {
                     Ok(()) => {}
@@ -314,15 +344,6 @@ async fn same_entry_move_remove_interleaving() {
                     }
                 }
             }
-            if w == WORKERS - 1 {
-                // Remove early so the other workers' remaining moves
-                // deterministically land after the removal.
-                for _ in 0..4 {
-                    let group = &groups[(w + 1) % groups.len()];
-                    tree.move_entry("victim", Some(group)).expect("move_entry");
-                }
-                tree.remove("victim").expect("remove");
-            }
             move_errors
         }));
     }
@@ -334,9 +355,10 @@ async fn same_entry_move_remove_interleaving() {
         .await
         .expect("tree must settle");
 
-    assert!(
-        move_errors > 0,
-        "the move-after-remove race must actually occur"
+    assert_eq!(
+        move_errors,
+        WORKERS * MOVES_AFTER_REMOVE,
+        "every move issued after the removal must fail"
     );
     assert!(
         tree.resolve(&victim.id()).is_none(),
