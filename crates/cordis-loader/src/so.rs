@@ -241,7 +241,7 @@ impl SoPlugin {
     }
 
     /// The apply entry, when exported by the plugin.
-    pub fn apply_fn(&self) -> Option<ApplyConfig> {
+    pub fn apply(&self) -> Option<ApplyConfig> {
         self.apply.as_ref().map(|symbol| **symbol)
     }
 
@@ -338,7 +338,7 @@ pub trait PluginArtifact: Send {
     fn validator(&self) -> Option<ValidateConfig>;
 
     /// The apply entry, when exported.
-    fn apply_fn(&self) -> Option<ApplyConfig>;
+    fn apply(&self) -> Option<ApplyConfig>;
 
     /// The plugin instance handle (created by [`Self::create`]).
     fn handle_ptr(&self) -> Option<*mut PluginHandle>;
@@ -362,8 +362,8 @@ impl PluginArtifact for SoPlugin {
         self.validator()
     }
 
-    fn apply_fn(&self) -> Option<ApplyConfig> {
-        self.apply_fn()
+    fn apply(&self) -> Option<ApplyConfig> {
+        self.apply()
     }
 
     fn handle_ptr(&self) -> Option<*mut PluginHandle> {

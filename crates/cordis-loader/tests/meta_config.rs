@@ -56,7 +56,7 @@ async fn meta_config_apply_and_validation() {
         assert_eq!(metadata.inject, vec!["logger".to_string()]);
         assert_eq!(metadata.provide, vec!["greeting".to_string()]);
         assert!(plugin.validator().is_some(), "validate symbol exported");
-        assert!(plugin.apply_fn().is_some(), "apply symbol exported");
+        assert!(plugin.apply().is_some(), "apply symbol exported");
 
         // Bridged into the loader; inject flows into the fiber; valid
         // configs apply through the FFI apply entry.

@@ -535,7 +535,7 @@ impl Loader {
         let metadata = artifact
             .metadata()
             .ok_or_else(|| "plugin does not export plugin_meta".to_string())??;
-        let apply_entry = artifact.apply_fn();
+        let apply_entry = artifact.apply();
         let handle = artifact
             .handle_ptr()
             .ok_or_else(|| "plugin instance is not created".to_string())?;
