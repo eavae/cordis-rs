@@ -259,7 +259,7 @@ async fn mount_include(
             // Re-resolve the current subgroup node: structural snapshots are
             // immutable, so the captured handle may be stale after reloads.
             let subgroup = tree.current_group(&subgroup);
-            let _ = state.write_once(&subgroup);
+            let _ = state.write_file(&subgroup);
             state.pending.store(false, Ordering::Release);
         });
     }))));
@@ -307,7 +307,9 @@ struct IncludeWriteState {
 }
 
 impl IncludeWriteState {
-    fn write_once(&self, subgroup: &Arc<EntryGroup>) -> Result<(), String> {
+    /// Serializes the subgroup's entries and writes them to the config file
+    /// (mirrors the JS `_writeFile`; the debounce guard lives in the caller).
+    fn write_file(&self, subgroup: &Arc<EntryGroup>) -> Result<(), String> {
         if self.readonly.load(Ordering::Acquire) {
             return Err("cannot overwrite readonly config".to_string());
         }
