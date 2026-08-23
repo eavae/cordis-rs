@@ -663,8 +663,8 @@ impl Loader {
             .collect()
     }
 
-    /// Locates the entry id owning `fiber` (mirrors `loader.locate`).
-    pub fn locate(&self, fiber: &Arc<Fiber>) -> Option<String> {
+    /// The id of the entry owning `fiber` (mirrors `loader.locate`).
+    pub fn entry_id_of(&self, fiber: &Arc<Fiber>) -> Option<String> {
         self.tree.entries().into_iter().find_map(|entry| {
             let matches = entry
                 .fiber

@@ -32,8 +32,8 @@ async fn locate_returns_entry_id() {
         loader.read(vec![opts("1", "foo")]).await;
 
         let fiber = loader.expect_fiber("1");
-        assert_eq!(loader.locate(&fiber).as_deref(), Some("1"));
-        assert_eq!(loader.locate(root.fiber()), None);
+        assert_eq!(loader.entry_id_of(&fiber).as_deref(), Some("1"));
+        assert_eq!(loader.entry_id_of(root.fiber()), None);
     }
     .await;
 }
