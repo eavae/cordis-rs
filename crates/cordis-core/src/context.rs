@@ -517,7 +517,7 @@ impl ShadowContext {
     /// own shadow fiber (mirrors `symbols.caller` in the TS reference), so a
     /// service method logs under its own fiber name automatically.
     pub fn logger(&self) -> Logger {
-        Logger::traced(self.caller(), self.own(), None)
+        Logger::from_contexts(self.caller(), self.own(), None)
     }
 }
 

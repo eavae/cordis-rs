@@ -486,14 +486,14 @@ impl Logger {
     /// Creates a logger for `ctx` with an explicit name. Both the intercept
     /// chain and the fallback fiber name come from `ctx`.
     pub fn new(ctx: &Context, explicit: Option<&str>) -> Self {
-        Self::traced(ctx, ctx, explicit)
+        Self::from_contexts(ctx, ctx, explicit)
     }
 
-    /// Creates a traced logger for a service method: the intercept chain
-    /// comes from the caller's context while the fallback name comes from
-    /// the service's own shadow fiber (mirrors the TS logger's traceable
-    /// naming).
-    pub fn traced(caller: &Context, own: &Context, explicit: Option<&str>) -> Self {
+    /// Creates a logger from separate caller and own contexts: the intercept
+    /// chain comes from `caller` while the fallback name comes from the
+    /// service's own shadow fiber (mirrors the TS logger's traceable
+    /// naming). `new` is the special case where both are the same context.
+    pub fn from_contexts(caller: &Context, own: &Context, explicit: Option<&str>) -> Self {
         let service = caller
             .get::<LoggerService>()
             .expect("logger service must be present");
