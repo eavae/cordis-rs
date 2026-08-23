@@ -4,12 +4,13 @@
 //! Workloads:
 //!
 //! - `serial_create`: issue N creates sequentially, settle once at the end.
-//! - `parallel_create`: W workers each create N/W entries concurrently.
+//! - `parallel_create`: W workers issue N creates concurrently (the
+//!   remainder is spread one extra create per worker).
 //! - `mixed`: pre-create G groups, then W workers create / move / remove
 //!   their own entries concurrently and settle once.
 //! - `same_entry_contention`: W workers move one shared entry between
 //!   groups concurrently (the lifecycle lock and CAS are the contended
-//!   resources).
+//!   resources); the remainder is spread one extra move per worker.
 //!
 //! Every workload reports end-to-end wall time (first op issued -> tree
 //! settled) and self-checks the apply counter (an entry must apply exactly
@@ -93,6 +94,7 @@ async fn serial_create(tree: &Arc<EntryTree>, n: usize) -> Duration {
 
 async fn parallel_create(tree: &Arc<EntryTree>, workers: usize, n: usize) -> Duration {
     let per_worker = n / workers;
+    let extra = n % workers;
     let start = Instant::now();
     let barrier = Arc::new(tokio::sync::Barrier::new(workers));
     let mut handles = Vec::new();
@@ -101,7 +103,7 @@ async fn parallel_create(tree: &Arc<EntryTree>, workers: usize, n: usize) -> Dur
         let barrier = barrier.clone();
         handles.push(tokio::task::spawn(async move {
             barrier.wait().await;
-            for i in 0..per_worker {
+            for i in 0..per_worker + usize::from(w < extra) {
                 tree.create(opts(&format!("w{w}-{i}"), "noop"), None, 0)
                     .await;
             }
@@ -166,6 +168,8 @@ async fn same_entry_contention(tree: &Arc<EntryTree>, workers: usize, ops: usize
     tree.create(opts("victim", "noop"), None, 0).await;
     settle(tree).await;
     let per_worker = ops / workers;
+    let extra = ops % workers;
+    let errors = Arc::new(AtomicU32::new(0));
     let start = Instant::now();
     let barrier = Arc::new(tokio::sync::Barrier::new(workers));
     let mut handles = Vec::new();
@@ -173,11 +177,14 @@ async fn same_entry_contention(tree: &Arc<EntryTree>, workers: usize, ops: usize
         let tree = tree.clone();
         let barrier = barrier.clone();
         let groups = groups.clone();
+        let errors = errors.clone();
         handles.push(tokio::task::spawn(async move {
             barrier.wait().await;
-            for round in 0..per_worker {
+            for round in 0..per_worker + usize::from(w < extra) {
                 let group = &groups[(w + round) % groups.len()];
-                tree.move_entry("victim", Some(group)).expect("move_entry");
+                if tree.move_entry("victim", Some(group)).is_err() {
+                    errors.fetch_add(1, Ordering::SeqCst);
+                }
             }
         }));
     }
@@ -185,6 +192,11 @@ async fn same_entry_contention(tree: &Arc<EntryTree>, workers: usize, ops: usize
         handle.await.expect("worker must not panic");
     }
     settle(tree).await;
+    assert_eq!(
+        errors.load(Ordering::SeqCst),
+        0,
+        "contended moves must not report errors"
+    );
     start.elapsed()
 }
 
@@ -207,6 +219,10 @@ fn main() {
     let workers: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(4);
     let size: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1_000);
     let rounds: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(5);
+    if workers == 0 || size == 0 || rounds == 0 {
+        eprintln!("workers, size and rounds must all be >= 1");
+        std::process::exit(1);
+    }
 
     let runtime = Builder::new_multi_thread()
         .worker_threads(workers)
@@ -266,18 +282,21 @@ fn main() {
                 )
                 .await,
             );
-            // Live entries apply exactly once; entries removed before their
-            // init ran apply zero times, the rest apply once before removal.
-            let live = size - (creates_per_worker / 4) * workers;
+            // Live entries apply exactly once; an entry removed while its
+            // apply is still pending may apply zero times, so the counter
+            // ranges from the live count to the total creates issued.
+            let total_creates = workers * creates_per_worker;
+            let live = total_creates - (creates_per_worker / 4) * workers;
             let applied = applied.load(Ordering::SeqCst) as usize;
             assert!(
-                (live..=size).contains(&applied),
-                "applied {applied} must be in [{live}, {size}]"
+                (live..=total_creates).contains(&applied),
+                "applied {applied} must be in [{live}, {total_creates}]"
             );
         }
+        let removes = workers * (creates_per_worker / 4);
         report(
             "mixed",
-            size + workers * creates_per_worker * 2,
+            workers * creates_per_worker + workers * creates_per_worker * 2 + removes,
             mixed_samples,
         );
 

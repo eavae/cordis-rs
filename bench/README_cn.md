@@ -31,6 +31,14 @@ yarn tsx bench/tree-bench.ts 4 1000 5
 
 JS 仓库默认取 `$HOME/codespace/cordis`，可用 `JS_CORDIS_ROOT` 覆盖。
 
+## 计数口径
+
+`serial_create`、`parallel_create` 与 `same_entry_contention` 每次都恰好
+发起 `size` 次操作：当 `size` 不能被 `workers` 整除时，余数按 worker 逐个
+分摊。`mixed` 中每个 worker 至少创建 1 个 entry，因此总创建数为
+`workers * max(1, floor(size / workers))`；报告的 ops 数包含 worker 发起的
+create / move / remove（预建的 group 不计入）。
+
 ## 如何解读
 
 两边运行时形态不同，单一倍率不能说明全部：
@@ -48,7 +56,9 @@ JS 仓库默认取 `$HOME/codespace/cordis`，可用 `JS_CORDIS_ROOT` 覆盖。
 - **同 entry 争抢。** 两侧都用稳定的短 id 移动 entry：Rust 的
   `move_entry`/`remove` 按短 id 解析（对齐 JS flat store），entry 或目标
   group 不存在时返回 `Result` 而非 panic——与其他 worker 的移动竞争的
-  迁移要么成功、要么报错，绝不会 panic。两侧吞吐数字都按“尝试次数”统计。
+  迁移要么成功、要么报错，绝不会 panic。Rust 侧的 benchmark 会记录
+  contended move 返回的错误，一旦出现错误就判定本次运行失败，避免把
+  fallible 路径的回退性错误悄悄吞掉。两侧吞吐数字都按“尝试次数”统计。
 
 记得 Rust 用 `--release`，在安静的机器上跑，两侧使用相同的
 `workers` / `size` / `rounds` 参数。

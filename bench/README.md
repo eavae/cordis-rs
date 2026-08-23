@@ -34,6 +34,15 @@ yarn tsx bench/tree-bench.ts 4 1000 5
 The JS checkout defaults to `$HOME/codespace/cordis` and can be overridden
 with `JS_CORDIS_ROOT`.
 
+## Counting
+
+`serial_create`, `parallel_create` and `same_entry_contention` always issue
+exactly `size` operations: when `size` is not divisible by `workers`, the
+remainder is spread one extra op per worker. In `mixed` every worker issues
+at least one create, so the total creates are `workers * max(1, floor(size /
+workers))`; the reported op count includes the creates, moves and removes
+issued by the workers (the pre-created groups are excluded).
+
 ## Reading the results
 
 The two runtimes are fundamentally different shapes, so a single ratio is
@@ -56,8 +65,10 @@ not the whole story:
   id: the Rust `move_entry`/`remove` resolve by short id (mirroring the JS
   flat store) and return `Result` instead of panicking when the entry or the
   target group is gone, so a relocation racing another worker's move is
-  either applied or reported as an error, never a panic. The throughput
-  number counts attempted moves on both sides.
+  either applied or reported as an error, never a panic. The Rust benchmark
+  records any error returned by a contended move and fails the run if one
+  occurs, so a regression in the fallible path is caught instead of silently
+  swallowed. The throughput number counts attempted moves on both sides.
 
 Always build Rust in `--release` mode and run on a quiet machine; use the
 same `workers`/`size`/`rounds` arguments on both sides.
