@@ -14,6 +14,8 @@ use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use globset::{Glob, GlobSet, GlobSetBuilder};
+
 use cordis_core::{Context, Effect, Service, sync_disposer};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Deserialize;
@@ -137,7 +139,14 @@ impl FileWatcher {
             }
         }
 
-        let ignored = compile_ignored(&config.ignored, &base_dir);
+        let ignored = match IgnoreList::new(&config.ignored, base_dir.clone()) {
+            Ok(ignored) => ignored,
+            Err(error) => {
+                ctx.logger()
+                    .warn(format!("invalid ignore pattern: {error}"));
+                IgnoreList::empty(base_dir)
+            }
+        };
         let debounce = config.debounce.max(1);
         // The notify channel is blocking; forward to a tokio channel on a
         // dedicated thread so the single-threaded runtime never blocks.
@@ -155,7 +164,7 @@ impl FileWatcher {
                 // parent directory when entries change, and routing a
                 // directory as a change would clobber the debounce slot with
                 // a path that can never be a config or source file.
-                if path.is_dir() || ignored(&path) {
+                if path.is_dir() || ignored.is_ignored(&path) {
                     continue;
                 }
                 pending = Some(path);
@@ -186,25 +195,49 @@ impl FileWatcher {
     }
 }
 
-fn compile_ignored(patterns: &[String], base: &Path) -> Arc<dyn Fn(&Path) -> bool + Send + Sync> {
-    let patterns = patterns.to_vec();
-    let base = base.to_path_buf();
-    Arc::new(move |path: &Path| {
-        let relative = path.strip_prefix(&base).unwrap_or(path);
-        let components: Vec<String> = relative
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        patterns.iter().any(|pattern| {
-            if pattern == "**/node_modules" {
-                components.iter().any(|segment| segment == "node_modules")
-            } else if pattern == "**/.*" {
-                components.iter().any(|segment| segment.starts_with('.'))
-            } else {
-                components.iter().any(|segment| segment == pattern)
+/// Compiled `ignored` patterns matched against paths relative to `base`
+/// (mirrors the JS `picomatch(ignored)` matcher over
+/// `relative(baseDir, path)`).
+pub struct IgnoreList {
+    globs: GlobSet,
+    base: PathBuf,
+}
+
+impl IgnoreList {
+    /// Compiles the `ignored` patterns; fails on the first invalid pattern.
+    pub fn new(patterns: &[String], base: PathBuf) -> Result<Self, String> {
+        let mut builder = GlobSetBuilder::new();
+        for pattern in patterns {
+            let glob = Glob::new(pattern).map_err(|error| error.to_string())?;
+            builder.add(glob);
+        }
+        let globs = builder.build().map_err(|error| error.to_string())?;
+        Ok(Self { globs, base })
+    }
+
+    /// An ignore list that matches nothing.
+    pub fn empty(base: PathBuf) -> Self {
+        Self {
+            globs: GlobSetBuilder::new().build().expect("empty glob set"),
+            base,
+        }
+    }
+
+    /// Whether `path` is ignored: the path itself or any ancestor directory
+    /// matches a pattern. Checking ancestors mirrors chokidar pruning
+    /// ignored directories, so files under `node_modules` are ignored even
+    /// though the pattern only names the directory.
+    pub fn is_ignored(&self, path: &Path) -> bool {
+        let relative = path.strip_prefix(&self.base).unwrap_or(path);
+        let mut current = Some(relative);
+        while let Some(candidate) = current {
+            if self.globs.is_match(candidate) {
+                return true;
             }
-        })
-    })
+            current = candidate.parent();
+        }
+        false
+    }
 }
 
 async fn route_change(ctx: &Context, path: &Path) {
@@ -271,5 +304,39 @@ impl ConfigError {
             Self::DebounceNotPositive => "debounce",
             Self::RootNotArray => "root",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignore_list_matches_ancestor_directories() {
+        let base = PathBuf::from("/base");
+        let list = IgnoreList::new(&["**/node_modules".to_string()], base.clone()).unwrap();
+        assert!(list.is_ignored(&base.join("node_modules/pkg.js")));
+        assert!(list.is_ignored(&base.join("a/node_modules/pkg.js")));
+        assert!(!list.is_ignored(&base.join("src.js")));
+    }
+
+    #[test]
+    fn ignore_list_matches_plain_directory_patterns() {
+        let base = PathBuf::from("/base");
+        let list = IgnoreList::new(&["cache".to_string()], base.clone()).unwrap();
+        assert!(list.is_ignored(&base.join("cache/x")));
+        assert!(!list.is_ignored(&base.join("src/cache")));
+    }
+
+    #[test]
+    fn empty_ignore_list_matches_nothing() {
+        let base = PathBuf::from("/base");
+        let list = IgnoreList::empty(base.clone());
+        assert!(!list.is_ignored(&base.join("anything")));
+    }
+
+    #[test]
+    fn ignore_list_rejects_invalid_patterns() {
+        assert!(IgnoreList::new(&["[".to_string()], PathBuf::from("/")).is_err());
     }
 }

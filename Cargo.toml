@@ -50,6 +50,7 @@ minijinja = "2"
 # Plugin loading (`.so` / `.dylib` / `.dll`)
 libloading = "0.8"
 notify = "8"
+globset = "0.4"
 
 # Errors
 anyhow = "1"
