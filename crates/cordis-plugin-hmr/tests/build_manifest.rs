@@ -3,7 +3,7 @@
 use std::fs;
 
 use cordis_plugin_hmr::build::{BuildTarget, build_manifest, content_hash, planned_artifact};
-use cordis_plugin_hmr::{HmrConfig, validate_config, validate_message};
+use cordis_plugin_hmr::{ConfigError, HmrConfig, validate_config};
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
     let dir =
@@ -80,15 +80,15 @@ fn manifest_lists_artifacts_and_deps() {
 #[test]
 fn validation_messages_are_localized() {
     assert_eq!(
-        validate_message("en-US", "debounce"),
+        ConfigError::DebounceNotPositive.message("en-US"),
         "hmr.config.debounce: must be a positive integer"
     );
     assert_eq!(
-        validate_message("zh-CN", "debounce"),
+        ConfigError::DebounceNotPositive.message("zh-CN"),
         "hmr.config.debounce: 必须为正整数"
     );
     assert_eq!(
-        validate_message("en-US", "root"),
+        ConfigError::RootNotArray.message("en-US"),
         "hmr.config.root: must be a non-empty array"
     );
 }

@@ -236,20 +236,40 @@ async fn route_change(ctx: &Context, path: &Path) {
 /// Validates an HMR config (defaults + field shape).
 pub fn validate_config(config: &HmrConfig) -> Result<(), String> {
     if config.debounce == 0 {
-        return Err(validate_message("en-US", "debounce"));
+        return Err(ConfigError::DebounceNotPositive.message("en-US"));
     }
     Ok(())
 }
 
-/// HMR config validation messages (static string table; en-US/zh-CN).
-pub fn validate_message(locale: &str, field: &str) -> String {
-    match (locale, field) {
-        ("en-US", "debounce") => "hmr.config.debounce: must be a positive integer".to_string(),
-        ("zh-CN", "debounce") => "hmr.config.debounce: 必须为正整数".to_string(),
-        ("en-US", "root") => "hmr.config.root: must be a non-empty array".to_string(),
-        ("zh-CN", "root") => "hmr.config.root: 不能为空数组".to_string(),
-        ("en-US", _) => format!("hmr.config.{field}: invalid value"),
-        ("zh-CN", _) => format!("hmr.config.{field}: 配置无效"),
-        (_, _) => format!("hmr.config.{field}: invalid value"),
+/// HMR config validation errors (en-US/zh-CN localized messages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigError {
+    /// `debounce` must be a positive integer.
+    DebounceNotPositive,
+    /// `root` must be a non-empty array.
+    RootNotArray,
+}
+
+impl ConfigError {
+    /// The localized validation message for `locale`.
+    pub fn message(self, locale: &str) -> String {
+        match (locale, self) {
+            ("en-US", Self::DebounceNotPositive) => {
+                "hmr.config.debounce: must be a positive integer".to_string()
+            }
+            ("zh-CN", Self::DebounceNotPositive) => "hmr.config.debounce: 必须为正整数".to_string(),
+            ("en-US", Self::RootNotArray) => {
+                "hmr.config.root: must be a non-empty array".to_string()
+            }
+            ("zh-CN", Self::RootNotArray) => "hmr.config.root: 不能为空数组".to_string(),
+            (_, error) => format!("hmr.config.{}: invalid value", error.field()),
+        }
+    }
+
+    fn field(self) -> &'static str {
+        match self {
+            Self::DebounceNotPositive => "debounce",
+            Self::RootNotArray => "root",
+        }
     }
 }
